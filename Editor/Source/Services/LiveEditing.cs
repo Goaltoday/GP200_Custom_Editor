@@ -56,6 +56,30 @@ public sealed class LiveEditing
     {
         using var context=session.Enter();await DeviceMidi.OperationGate.WaitAsync();try{if(!IsConnected)throw new IOException(UiText.T("La sesión se ha interrumpido. Vuelve a conectar para leer el estado real; no se reenviarán cambios pendientes."));var response=await session.Read(ReadQuery.ActivePreset);Check(response);return await Normalize(response);}catch{session.Reset();throw;}finally{DeviceMidi.OperationGate.Release();}
     }
+    internal async Task<BranchPan?> ReadBranchPanAsync()
+    {
+        using var context=session.Enter();
+        if(!Mx42Integration.Supports(Mx42Capability.BranchPan))return null;
+        await DeviceMidi.OperationGate.WaitAsync();
+        try{
+            var reply=await Mx42Integration.Request(1,2);
+            return reply.Status==4?null:BranchPan.Decode(reply);
+        }finally{DeviceMidi.OperationGate.Release();}
+    }
+    internal async Task<BranchPan> SetBranchPanAsync(int slot,int branch,int value)
+    {
+        using var context=session.Enter();
+        if(slot is <0 or >255||branch is <0 or >1||value is < -100 or >100)throw new ArgumentOutOfRangeException();
+        await DeviceMidi.OperationGate.WaitAsync();
+        try{
+            if(!IsConnected||!Mx42Integration.Supports(Mx42Capability.BranchPan))throw new IOException("Pan A/B unavailable.");
+            var ack=BranchPan.Decode(await Mx42Integration.Request(1,3,payload:[(byte)slot,(byte)branch,unchecked((byte)value),0]));
+            var actual=BranchPan.Decode(await Mx42Integration.Request(1,2));
+            if(ack.Slot!=slot||actual.Slot!=slot||(branch==0?ack.A:ack.B)!=value||(branch==0?actual.A:actual.B)!=value)
+                throw new IOException("Pan A/B could not be confirmed.");
+            return actual;
+        }finally{DeviceMidi.OperationGate.Release();}
+    }
     async Task<PresetDocument> Normalize(DeviceResponse response)
     {var p=PresetDocument.FromSnapshot(response.Records,format);if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(p,await Mx42ChainUsb.Read());return p;}
     public void AcceptSnapshot(PresetDocument document)=>Baseline=document;

@@ -14,6 +14,8 @@ internal sealed class ParallelChainRibbon:Canvas
     readonly PresetDocument original;
     readonly Dictionary<byte,FrameworkElement> tiles=[];
     readonly Rect[] areas=new Rect[4];
+    readonly List<(bool ret,Border badge)> endpoints=[];
+    internal Action<uint,uint>? MoveEndpoint {get;set;}
     byte? dragged;
     PresetDocument? preview;
     (int group,int rank)? destination;
@@ -35,16 +37,39 @@ internal sealed class ParallelChainRibbon:Canvas
         foreach(byte module in doc.Chain)
         {
             var tile=makeTile(module);tiles.Add(module,tile);Children.Add(tile);
-            Point down=default;
+            Point? down=null;
+            tile.AddHandler(Mouse.PreviewMouseUpEvent,new MouseButtonEventHandler((_,_)=>down=null),true);
+            tile.MouseLeave+=(_,_)=>down=null;
             tile.PreviewMouseLeftButtonDown+=(_,e)=>down=e.GetPosition(tile);
             tile.PreviewMouseMove+=(_,e)=>
             {
                 if(e.LeftButton!=MouseButtonState.Pressed||dragged.HasValue||!CanDrag()||IsInteractive(e.OriginalSource as DependencyObject))return;
-                if((e.GetPosition(tile)-down).Length>=6)BeginDrag(module,tile);
+                if(down is Point origin&&(e.GetPosition(tile)-origin).Length>=6){down=null;BeginDrag(module,tile);}
             };
         }
-        DragOver+=(_,e)=>
-        {
+        if(ChainFx.Mode(doc.RoutingWord(1))!=0)foreach(bool ret in new[]{false,true}){
+            var badge=new ChainEndpointHandle(ret,28,source=>{
+                if(!CanDrag())return;
+                Gesture?.Invoke(true);
+                try{DragDrop.DoDragDrop(source,new DataObject("GP200.ChainFxEndpoint",ret),DragDropEffects.Move);}
+                finally{Gesture?.Invoke(false);}
+            });
+            endpoints.Add((ret,badge));Children.Add(badge);
+        }
+        bool EndpointEvent(DragEventArgs e){
+            if(e.Data.GetData("GP200.ChainFxEndpoint") is bool ret&&endpoints.Count==2){
+                var next=EndpointAt(e.GetPosition(this),ret);
+                e.Effects=next.HasValue?DragDropEffects.Move:DragDropEffects.None;e.Handled=true;
+                if(e.RoutedEvent==DropEvent&&next.HasValue&&next.Value!=original.RoutingWord(1)){
+                    var desired=next.Value;
+                    Dispatcher.BeginInvoke(new Action(()=>MoveEndpoint?.Invoke(original.RoutingWord(1),desired)));
+                }
+                return true;
+            }
+            return false;
+        }
+        DragOver+=(_,e)=>{
+            if(EndpointEvent(e))return;
             if(dragged.HasValue&&e.Data.GetData("GP200.Module") is byte module&&module==dragged)
             {
                 e.Effects=DragDropEffects.Move;e.Handled=true;PreviewMove(module,e.GetPosition(this));
@@ -55,6 +80,7 @@ internal sealed class ParallelChainRibbon:Canvas
         };
         Drop+=(_,e)=>
         {
+            if(EndpointEvent(e))return;
             if(dragged.HasValue&&e.Data.GetData("GP200.Module") is byte module&&module==dragged)
             {PreviewMove(module,e.GetPosition(this));accepted=destination.HasValue;e.Effects=accepted?DragDropEffects.Move:DragDropEffects.None;e.Handled=true;}
         };
@@ -96,7 +122,29 @@ internal sealed class ParallelChainRibbon:Canvas
                 tile.Opacity=dragged==module?0:1;
             }
         }
+        uint word=PreviewDocument.RoutingWord(1);
+        foreach(var (ret,badge) in endpoints){
+            int pt=(byte)(word>>(ret?8:0)),g=pt>>4,n=groups[g].Length;
+            var area=areas[g];
+            double x=n==0?area.X+area.Width/2:area.X+area.Width*Math.Min(pt&15,n)/n;
+            SetLeft(badge,Math.Clamp(x+(ret?1:-badge.Width-1),0,Width-badge.Width));
+            SetTop(badge,area.Y+area.Height/2-badge.Height/2);
+        }
         InvalidateVisual();
+    }
+    uint? EndpointAt(Point cursor,bool ret){
+        uint w=original.RoutingWord(1);
+        var groups=ChainRouting.Groups(original);
+        for(int g=0;g<4;g++){
+            var area=areas[g];area.Inflate(5,4);
+            if(!area.Contains(cursor))continue;
+            var lane=areas[g];int n=groups[g].Length;
+            int rank=Math.Clamp((int)Math.Round((cursor.X-lane.X)*n/lane.Width),0,n);
+            int point=g*16+rank,shift=ret?8:0;
+            uint next=(w&~(255u<<shift))|((uint)point<<shift);
+            return ChainFx.Mode(next)!=0?next:null;
+        }
+        return null;
     }
     internal void PreviewMove(byte module,Point point)
     {
@@ -201,8 +249,18 @@ public sealed partial class EditorWindow
             };
             block.Children.Add(choice);return block;
         }
-        ribbon=new ParallelChainRibbon(doc,Tile,(m,g,r)=>{if(current==entry&&live==session)MoveParallelBlock(m,g,r);});
+        ribbon=new ParallelChainRibbon(entry?.LoopDraft!=null?entry.WorkingCopy():doc,Tile,(m,g,r)=>{if(current==entry&&live==session)MoveParallelBlock(m,g,r);});
         ribbon.CanDrag=()=>!polling&&!sceneStatusPolling&&!liveBusy&&!livePump&&pendingLive==null&&!loadingLibrary&&!devicePanelOpen&&current==entry&&(!entry!.DeviceSlot.HasValue||entry==liveEntry&&live!=null);
+        ribbon.MoveEndpoint=(original,desired)=>Guard(()=>{
+            if(current!=entry||entry==null||session!=live||!ribbon.CanDrag()||entry.DisplayLoopWord!=original)return;
+            if(entry.DeviceSlot==null){Edit(p=>p.SetRoutingWord(1,desired));return;}
+            if(entry!=liveEntry||session==null)return;
+            entry.StageEndpoint(desired);
+            RefreshLibrary();Render();
+            status.Text=entry.LoopDraft.HasValue
+                ?ChainText("SEND/RETURN moved. Save to apply to the GP-200.","SEND/RETURN movido. Pulsa Guardar para aplicarlo a la GP-200.")
+                :ChainText("Routing matches the preset.","El enrutado coincide con el preset.");
+        });
         ribbon.Gesture=active=>chainGesture=active;ribbon.Resize(available-16);return ribbon;
     }
     void MoveParallelBlock(byte module,int group,int rank)=>Guard(()=>

@@ -142,8 +142,60 @@ public sealed class Mx42PresetTransactions
         return await Transaction(async()=>{if(!working)await Reload(slot);return await Backup(slot);},false);
     }
     public Task ImportAsync(int slot,Mx42PresetBundle bundle)=>Transaction(async()=>{bundle.Validate();await Backup(slot);await Write(slot,bundle);return true;},true);
+    internal async Task SaveLoopAsync(int slot,uint original,uint desired)
+    {
+        using var context=session.Enter();RequireWrite();
+        await DeviceMidi.OperationGate.WaitAsync();
+        try{
+            var active=await bank.ActiveAsync();
+            if(active.Index!=slot)throw new IOException("Active preset changed.");
+            var stored=await bank.ReadAsync(slot);
+            File.WriteAllBytes(Path.Combine(DirectoryPath,"stored-before.prst"),stored.ToBytes());
+            var snapshot=await Mx42SceneUsb.Read();
+            var latest=await bank.ActiveAsync();
+            if(snapshot.Slot!=slot||latest.Index!=slot||!Same(active,latest)||!Mx42PresetBundle.SameWords(active,latest))
+                throw new IOException("Preset changed during preflight.");
+            File.WriteAllBytes(Path.Combine(DirectoryPath,"working-before.prst"),latest.ToBytes());
+            File.WriteAllBytes(Path.Combine(DirectoryPath,"scenes-before.bin"),snapshot.ToBytes());
+            if(!ChainRouting.Enabled(latest.FxLoopMode))throw new IOException("Enable CHAIN before editing loop routing.");
+            var config=Mx42ChainConfig.Read(latest);
+            uint merged=ChainFx.Merge(original,desired,latest.RoutingWord(1),config);
+            CatalogRuntime.Current.ObserveCabSceneKeys(active,snapshot,latest);
+            var prior=Mx42PresetBundle.Create(latest,snapshot);
+            prior.Validate();prior.Save(Path.Combine(DirectoryPath,"working-before.gpscene"));
+            latest.SetRoutingWord(1,merged);
+            var source=snapshot.WithLoopRouting(latest.RoutingWord(0),merged);
+            var bundle=Mx42PresetBundle.Create(latest,source);
+            bundle.Validate();
+            int originalMode=new DeviceSettings((await session.Read(ReadQuery.State)).Records).Global(24);
+            await Write(slot,bundle);
+            var expected=source.HasBase?source:source.WithBaseFromLive();
+            var restored=await Mx42SceneUsb.Read();
+            if(restored.Mode==3 && snapshot.Mode!=3)
+                await SceneMailbox.Command(slot,latest.GetEffect(10).Code,1,null,true,latest);
+            if(new DeviceSettings((await session.Read(ReadQuery.State)).Records).Global(24)!=originalMode)
+                await Send(new WireRecord(0x1008,[(byte)24,0,(byte)originalMode,0]));
+            var final=await bank.ActiveAsync();var saved=await bank.ReadAsync(slot);var scenes=await Mx42SceneUsb.Read();
+            if(final.Index!=slot||new[]{final,saved}.Any(p=>p.RoutingWord(0)!=latest.RoutingWord(0)||p.RoutingWord(1)!=merged)||
+                !expected.SamePersistentBank(scenes)||source.Active!=scenes.Active||snapshot.Mode!=scenes.Mode||
+                new DeviceSettings((await session.Read(ReadQuery.State)).Records).Global(24)!=originalMode)
+                throw new IOException("Pan, loop or Scenes readback differs after reload. Backup: "+DirectoryPath);
+        }finally{DeviceMidi.OperationGate.Release();}
+    }
     public Task RenameAsync(int slot,string name)=>Transaction(async()=>
     {var b=await Backup(slot);var live=BankService.RenamedCopy(new PresetDocument(b.LivePreset),name);_=BankService.Commit(slot,live.Name);await Write(slot,Mx42PresetBundle.Create(live,b.Validate()));return true;},true);
+    internal Task SaveLoopAsAsync(int source,int destination,uint original,uint desired)=>Transaction(async()=>{
+        if((await bank.ActiveAsync()).Index!=source)throw new IOException("Active preset changed.");
+        var bundle=await Capture(source);var live=new PresetDocument(bundle.LivePreset);
+        if(!ChainRouting.Enabled(live.FxLoopMode))throw new IOException("CHAIN is disabled.");
+        uint merged=ChainFx.Merge(original,desired,live.RoutingWord(1),Mx42ChainConfig.Read(live));
+        var scenes=bundle.Validate().WithLoopRouting(live.RoutingWord(0),merged);
+        live.SetRoutingWord(1,merged);
+        var copy=Mx42PresetBundle.Create(live,scenes);copy.Validate();
+        await Backup(destination);await Write(destination,copy);
+        if((await bank.ReadAsync(destination)).RoutingWord(1)!=merged)throw new IOException("Saved loop routing differs.");
+        return true;
+    },true);
     public Task SaveAsync(int destination)=>Transaction(async()=>{var b=await Capture((await bank.ActiveAsync()).Index);await Backup(destination);await Write(destination,b);return true;},true);
     public Task CopyAsync(int source,int destination,bool move=false)=>Transaction(async()=>
     {if(source==destination)return true;var a=await Backup(source);await Backup(destination);await Write(destination,a);if(move)await WriteEmpty(source);return true;},true);

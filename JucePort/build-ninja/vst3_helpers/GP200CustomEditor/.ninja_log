@@ -1,5 +1,0 @@
-# ninja log v7
-12	2655	8162838098296573	CMakeFiles/vst3_helper.dir/D_/Development/Projects/external/JUCE/modules/juce_audio_plugin_client/VST3/juce_VST3ManifestHelper.cpp.obj	81c225c7165286b9
-2656	3164	8162838124738307	vst3_helper.exe	a755d1dfc480581e
-6	2638	8162838971746505	CMakeFiles/vst3_helper.dir/D_/Development/Projects/external/JUCE/modules/juce_audio_plugin_client/VST3/juce_VST3ManifestHelper.cpp.obj	1eccb1b7584b7de9
-2639	2906	8162838998074160	vst3_helper.exe	a755d1dfc480581e

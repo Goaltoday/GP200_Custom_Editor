@@ -148,7 +148,7 @@ public sealed partial class EditorWindow
             {
                 var answer=UiDialogs.Show(this,UiText.T($"Guardar los cambios de {BankService.Position(previous.Document.Index)} antes de cambiar de preset?\nSí: guardar · No: descartar · Cancelar: permanecer."),UiText.T("Cambios sin guardar"),MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
                 if(answer==MessageBoxResult.Cancel){current=previous;RefreshLibrary();return;}
-                if(answer==MessageBoxResult.Yes){var saved=await service.SaveActiveAsync(previous.Document.Index);previous.ConfirmSceneStore();previous.Original=saved.ToBytes();}
+                if(answer==MessageBoxResult.Yes){var saved=await service.SaveActiveAsync(previous.Document.Index,previous.DeviceSlot,previous.LoopDraft);previous.ConfirmSceneStore();previous.Original=saved.ToBytes();}
             }
             var actual=await service.SelectAsync(requestedSlot);
             if(previous!=null&&previous!=selected){previous.Document=new PresetDocument(previous.Original);previous.EditingBaseline=null;previous.DiscardSceneChanges();}
@@ -235,7 +235,20 @@ public sealed partial class EditorWindow
         var window=new PatchSettingsWindow(()=>desiredLive??entry.Document,action=>{if(current==entry)Edit(action);},catalog,()=>liveBusy||livePump,
             ()=>live==session?session?.ExpressionState:null,
             async()=>live==session&&session!=null?await session.RefreshExpressionStateAsync():null,
-            ()=>status.Text){Owner=this};window.ShowDialog();Render();
+            ()=>status.Text){Owner=this,CanConfigureChainFx=()=>current==entry&&(entry.DeviceSlot==null||session!=null&&live==session&&entry==liveEntry),
+            BasicChainAvailable=(entry.DeviceSlot==null&&entry!=liveEntry)||
+                (session!=null&&entry==liveEntry&&Mx42ChainUsb.Available),
+            // MXE1 v1 has no firmware build ID or CHAIN+FX capability. Only interpret
+            // an existing tag as file format evidence for an offline document.
+            LocalChainFx=entry.DeviceSlot==null&&entry!=liveEntry&&ChainFx.Mode(entry.DisplayLoopWord)!=0};
+        window.ShowDialog();
+        if(window.RequestedLoopMode is uint mode&&window.LocalChainFx&&current==entry){
+            Edit(p=>{
+                uint word=p.RoutingWord(1);
+                p.SetRoutingWord(1,mode==0?0:mode|(ChainFx.Mode(word)==0?0x2020u:word&65535));
+            });
+        }
+        Render();
     }
     async Task OpenPatchAfterSettings(){if(live==null&&ReadOnlyMidi.IsDeviceAvailable())await ToggleLive(true);if(current!=null)OpenPatchSettings();}
 }

@@ -9,6 +9,36 @@ public sealed partial class EditorWindow
     readonly Dictionary<LibraryEntry,int> nativeChainModes=[];
     readonly Dictionary<LibraryEntry,int> chainSplits=[];
     static string ChainText(string en,string es)=>UiText.Language=="es"?es:en;
+    BranchPan? branchPan;
+    LiveEditing? panSession;
+    void AddBranchPan(Panel panel,LibraryEntry entry,LiveEditing session,BranchPan pan,int branch)
+    {
+        int initial=branch==0?pan.A:pan.B;
+        var group=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,18,4)};
+        var label=Text(branch==0?"Pan A":"Pan B",11);label.Width=48;group.Children.Add(label);
+        var slider=new Slider{Minimum=-100,Maximum=100,Value=initial,TickFrequency=1,IsSnapToTickEnabled=true,Width=125};
+        var number=Text(initial.ToString(),12);number.Width=32;number.Margin=new Thickness(7,0,0,0);
+        slider.ValueChanged+=(_,_)=>number.Text=((int)slider.Value).ToString();
+        bool dragging=false;
+        async Task Commit()
+        {
+            int value=(int)slider.Value;
+            if(value==initial||liveBusy||livePump||current!=entry||liveEntry!=entry||live!=session)return;
+            liveBusy=true;chainOptions.IsEnabled=false;
+            try{
+                var result=await session.SetBranchPanAsync(pan.Slot,branch,value);
+                if(live==session&&liveEntry==entry){branchPan=result;entry.PanDirty=true;RefreshLibrary();}
+            }catch(Exception error){branchPan=null;status.Text=error.Message;}
+            finally{liveBusy=false;chainOptions.IsEnabled=true;Render();}
+        }
+        slider.PreviewMouseLeftButtonDown+=(_,_)=>{dragging=true;sliderGesture=true;};
+        async void Finish(){if(!dragging)return;dragging=false;sliderGesture=false;await Commit();}
+        slider.AddHandler(Mouse.PreviewMouseUpEvent,new MouseButtonEventHandler((_,_)=>Finish()),true);
+        slider.LostMouseCapture+=(_,_)=>Finish();
+        slider.KeyUp+=async(_,_)=>await Commit();
+        slider.Unloaded+=(_,_)=>{if(dragging){dragging=false;sliderGesture=false;}};
+        group.Children.Add(slider);group.Children.Add(number);panel.Children.Add(group);
+    }
     void SetupChainControls()
     {
         enableChain.Style=(Style)FindResource("ChainToggle");enableChain.FontSize=12;
@@ -49,6 +79,11 @@ public sealed partial class EditorWindow
         var phase=new CheckBox{Content="PHASE B · invert",IsChecked=alignment.inverted,Style=(Style)FindResource("ChainToggle"),FontSize=11,Margin=new Thickness(0,0,0,4),Tag="chain-phase"};
         phase.Click+=(_,_)=>Guard(()=>Edit(d=>ChainRouting.SetAlignment(d,ChainRouting.Alignment(d).frames,phase.IsChecked==true)));sound.Children.Add(phase);
         panel.ToolTip=ChainText("BLEND: 0 = A, 50 = centre, 100 = B. ALIGN: + delays A / − delays B (stereo samples). Drag blocks between IN, A, B and OUT to change routing.","BLEND: 0 = A, 50 = centro, 100 = B. ALIGN: + retrasa A / − retrasa B (muestras estéreo). Arrastra bloques entre IN, A, B y OUT para cambiar las rutas.");
+        if(current==liveEntry&&live!=null&&live==panSession&&branchPan is {} pan&&pan.Slot==doc.Index&&Mx42Integration.Supports(Mx42Capability.BranchPan)){
+            var pans=new WrapPanel{Margin=new Thickness(0,4,0,2)};
+            panel.Children.Add(pans);
+            AddBranchPan(pans,current,live,pan,0);AddBranchPan(pans,current,live,pan,1);
+        }
         chainOptions.Content=panel;
     }
     void UpdateChainInteraction()

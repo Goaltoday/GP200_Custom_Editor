@@ -6,6 +6,7 @@ public static class PresetComparison
         // EXP-controlled positions are runtime values. The assignments and their
         // endpoints still participate in the comparison; direct UI edits are
         // tracked separately by the editor's undo history.
+        if(catalog.IsMx42&&(active.RoutingWord(0)!=stored.RoutingWord(0)||active.RoutingWord(1)!=stored.RoutingWord(1)))return false;
         var adjusted=new PresetDocument(active.ToBytes());
         foreach(var group in active.Expression.Concat(stored.Expression).Where(a=>a.Module<11&&a.Parameter<15).GroupBy(a=>a.Module))
         {
@@ -47,6 +48,7 @@ public static class PresetComparison
                 var code=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(x.Value.AsSpan(4));var algorithm=catalog.Find(x.Value[0],code);
                 if(algorithm!=null&&algorithm.ParametersKnown)
                 {
+                    if(catalog.IsMx42&&x.Value[0]<=1&&!x.Value.AsSpan(60,4).SequenceEqual(y.Value.AsSpan(60,4)))return false;
                     foreach(var parameter in algorithm.Parameters)if(!x.Value.AsSpan(8+parameter.Slot*4,4).SequenceEqual(y.Value.AsSpan(8+parameter.Slot*4,4)))return false;
                     if(catalog.IsMx42&&x.Value[0]==10){int first=catalog.IsMx42?13:12;if(!x.Value.AsSpan(8+first*4,(15-first)*4).SequenceEqual(y.Value.AsSpan(8+first*4,(15-first)*4)))return false;}
                     continue;

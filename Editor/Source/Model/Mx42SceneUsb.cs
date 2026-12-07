@@ -29,6 +29,13 @@ public sealed class Mx42SceneSnapshot
     internal Mx42SceneSnapshot WithBaseFromLive()=>Changed(p=>{Array.Copy(p,SceneLayout.LiveWords,p,SceneLayout.BaseWords,SceneLayout.SceneBytes);Put(p,SceneLayout.HasBase,1);});
     bool SameLive(Mx42SceneSnapshot other)
     {if(U(SceneLayout.LiveBypass)!=other.U(SceneLayout.LiveBypass))return false;for(int m=0;m<11;m++){int mask=BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(SceneLayout.Ownership+2*m));for(int p=0;p<15;p++)if((mask&(1<<p))!=0){int off=SceneLayout.LiveWords+4*(m*15+p);if(U(off)!=other.U(off))return false;}}return true;}
+    internal Mx42SceneSnapshot WithLoopRouting(uint pan,uint loop)=>Changed(p=>{
+        foreach(int state in new[]{SceneLayout.LiveWords,SceneLayout.BaseWords}){
+            if(state==SceneLayout.BaseWords&&!HasBase)continue;
+            Put(p,state+13*4,pan);
+            Put(p,state+(15+13)*4,loop);
+        }
+    });
     internal Mx42SceneSnapshot AtBase()=>Changed(p=>{if(!HasBase)throw new InvalidDataException("Saved BASE is unavailable for this topology.");Array.Copy(p,SceneLayout.BaseWords,p,SceneLayout.LiveWords,SceneLayout.SceneBytes);Put(p,SceneLayout.Active,255);});
     internal Mx42SceneSnapshot WithoutScenes()=>Changed(p=>{Array.Clear(p,SceneLayout.FirstScene,SceneLayout.AllScenesBytes);Put(p,SceneLayout.Presence,0);Put(p,SceneLayout.Active,255);});
     internal Mx42SceneSnapshot WithLive(PresetDocument document,int active)=>Changed(p=>
@@ -39,7 +46,10 @@ public sealed class Mx42SceneSnapshot
         // unused word/NaN payload. Bundle validation checks owned words separately.
         byte[] bytes=template.ToBytes();uint on=U(offset+SceneLayout.BypassInState);
         foreach(var record in template.Records.Where(r=>r.Type==20))
-        {int module=bytes[record.Offset+4];bytes[record.Offset+5]=(on&(1u<<module))!=0?(byte)1:(byte)0;data.AsSpan(offset+60*module,60).CopyTo(bytes.AsSpan(record.Offset+12));}
+        {int module=bytes[record.Offset+4];bytes[record.Offset+5]=(on&(1u<<module))!=0?(byte)1:(byte)0;data.AsSpan(offset+60*module,60).CopyTo(bytes.AsSpan(record.Offset+12));
+            if(module<=1&&(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(SceneLayout.Ownership+2*module))&(1<<13))==0)
+                Put(bytes,record.Offset+64,template.RoutingWord(module));
+        }
         uint checksum=0;foreach(byte value in bytes.AsSpan(0,bytes.Length-4))checksum=unchecked(checksum+value);BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(bytes.Length-4),checksum);return new(bytes);
     }
     internal bool SamePersistentBank(Mx42SceneSnapshot other)

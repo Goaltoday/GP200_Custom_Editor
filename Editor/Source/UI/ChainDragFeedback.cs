@@ -1,10 +1,42 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace Gp200.Replica;
 
+internal sealed class ChainEndpointHandle:Border
+{
+    internal ChainEndpointHandle(bool ret,double width,Action<FrameworkElement> startDrag)
+    {
+        Tag=ret?"chain-return":"chain-send";Width=width;Height=32;
+        Background=Brushes.Transparent;Cursor=Cursors.Hand;ToolTip=ret?"RETURN":"SEND";
+        var face=new Border{Width=20,Height=24,CornerRadius=new CornerRadius(10),BorderThickness=new Thickness(1),
+            Background=new SolidColorBrush(ret?Color.FromRgb(135,80,217):Color.FromRgb(49,119,220)),
+            HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
+            Child=new TextBlock{Text=ret?"↓":"↑",FontSize=16,FontWeight=FontWeights.Bold,Foreground=Brushes.White,
+                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
+        Child=face;
+        void Highlight(bool on){
+            face.BorderBrush=on?Brushes.White:Brushes.Transparent;
+            face.Width=on?Math.Min(width,26):20;face.Height=on?30:24;
+        }
+        MouseEnter+=(_,_)=>Highlight(true);
+        MouseLeave+=(_,_)=>Highlight(IsMouseCaptured);
+        Point down=default;
+        PreviewMouseLeftButtonDown+=(_,e)=>{down=e.GetPosition(this);e.Handled=CaptureMouse();};
+        PreviewMouseLeftButtonUp+=(_,e)=>{if(IsMouseCaptured){ReleaseMouseCapture();e.Handled=true;}};
+        LostMouseCapture+=(_,_)=>Highlight(IsMouseOver);
+        PreviewMouseMove+=(_,e)=>{
+            if(!IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed)return;
+            var delta=e.GetPosition(this)-down;
+            if(Math.Abs(delta.X)<SystemParameters.MinimumHorizontalDragDistance&&
+               Math.Abs(delta.Y)<SystemParameters.MinimumVerticalDragDistance)return;
+            e.Handled=true;ReleaseMouseCapture();startDrag(this);
+        };
+    }
+}
 sealed class ChainDragFeedback:Adorner
 {
     readonly BitmapSource preview;readonly Size size;Point location;Rect? insertion;bool positioned;

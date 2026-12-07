@@ -2,6 +2,18 @@ using System.Buffers.Binary;
 namespace Gp200.Replica;
 
 internal sealed record Mx42ChainState(bool Enabled,Mx42ChainConfig Config,uint Revision);
+internal sealed record BranchPan(int Slot,int A,int B)
+{
+    internal static BranchPan Decode(Mx42Reply r)
+    {
+        if(r.Status!=0)throw new IOException($"Pan A/B: MXE1 status {r.Status}.");
+        if(r.Payload.Length!=4||r.Payload[3]!=0||r.Arg0!=0||r.Arg1!=0||r.Revision!=0)
+            throw new InvalidDataException("Invalid Pan A/B reply.");
+        int a=unchecked((sbyte)r.Payload[1]), b=unchecked((sbyte)r.Payload[2]);
+        if(Math.Abs(a)>100||Math.Abs(b)>100)throw new InvalidDataException("Invalid Pan A/B range.");
+        return new(r.Payload[0],a,b);
+    }
+}
 internal static class Mx42ChainUsb
 {
     internal const uint Capability=8;

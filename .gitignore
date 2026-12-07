@@ -4,6 +4,9 @@
 artifacts/
 build/
 .dotnet-home/
+/.build-cli-home/
+/JuceNative/
+/JucePort/
 .vs/
 *.user
 *.suo

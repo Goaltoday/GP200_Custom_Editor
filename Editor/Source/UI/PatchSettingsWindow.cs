@@ -39,6 +39,10 @@ public sealed class PatchSettingsWindow:Window
     bool readingState;
     readonly Func<bool> busy;
     readonly Func<string>? editStatus;
+    internal bool BasicChainAvailable {get;init;}
+    internal bool LocalChainFx { get; init; }
+    internal uint? RequestedLoopMode { get; private set; }
+    internal Func<bool>? CanConfigureChainFx { get; set; }
     bool editPending;
     string? controllerSignature;
 
@@ -303,7 +307,35 @@ public sealed class PatchSettingsWindow:Window
 
         }
 
-        panel.Children.Add(Label(UiText.T("Mode")));var mode=new ComboBox{ItemsSource=new[]{"Parallel","Series"}.Select(UiText.T).ToArray(),SelectedIndex=read().FxLoopMode,Width=240,HorizontalAlignment=HorizontalAlignment.Left};mode.SelectionChanged+=(_,_)=>Change(d=>d.SetPatchOptions(loopMode:mode.SelectedIndex));panel.Children.Add(mode);return panel;
+        panel.Children.Add(Label(UiText.T("Mode")));
+        var preset=read();
+        if(catalog.IsMx42&&BasicChainAvailable){
+            bool active=ChainRouting.Enabled(preset.FxLoopMode);
+            uint tag=ChainFx.Mode(preset.RoutingWord(1));
+            var routing=new ComboBox{ItemsSource=active&&LocalChainFx?new[]{"Parallel","Series","CHAIN","CHAIN+FX Series","CHAIN+FX Parallel"}:new[]{"Parallel","Series","CHAIN"},
+                SelectedIndex=!active?preset.FxLoopMode:!LocalChainFx?2:tag==ChainFx.Series?3:tag==ChainFx.Parallel?4:2,
+                Width=240,HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=CanConfigureChainFx?.Invoke()==true};
+            routing.SelectionChanged+=(_,_)=>{
+                if(busy()||CanConfigureChainFx?.Invoke()!=true){Render();return;}
+                if(routing.SelectedIndex is 0 or 1){
+                    int native=routing.SelectedIndex;
+                    Change(d=>{if(ChainRouting.Enabled(d.FxLoopMode))ChainRouting.SetEnabled(d,false,ChainRouting.Boundary(d),native);d.SetPatchOptions(loopMode:native);},true);
+                    return;
+                }
+                if(routing.SelectedIndex==2&&!active){
+                    Change(d=>ChainRouting.SetEnabled(d,true,ChainRouting.Boundary(d),d.FxLoopMode),true);
+                    return;
+                }
+                RequestedLoopMode=routing.SelectedIndex switch{3=>ChainFx.Series,4=>ChainFx.Parallel,_=>0u};
+                Close();
+            };
+            panel.Children.Add(routing);return panel;
+        }
+        var mode=new ComboBox{Width=240,HorizontalAlignment=HorizontalAlignment.Left};
+        mode.Items.Add(UiText.T("Parallel"));mode.Items.Add(UiText.T("Series"));
+        mode.SelectedIndex=preset.FxLoopMode;
+        mode.SelectionChanged+=(_,_)=>{if(mode.SelectedIndex is 0 or 1)Change(d=>d.SetPatchOptions(loopMode:mode.SelectedIndex));};
+        panel.Children.Add(mode);return panel;
 
     }
 

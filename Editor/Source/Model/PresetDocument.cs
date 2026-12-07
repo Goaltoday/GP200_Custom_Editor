@@ -156,6 +156,8 @@ public sealed class PresetDocument
     {
         if(style is <0 or >19)throw new ArgumentOutOfRangeException(nameof(style));SetU16(Find(2,92).Offset+12,(ushort)style);
     }
+    internal uint RoutingWord(int owner)=>U32(Find(20,72,r=>data[r.Offset+4]==owner).Offset+64);
+    internal void SetRoutingWord(int owner,uint word)=>SetU32(Find(20,72,r=>data[r.Offset+4]==owner).Offset+64,word);
     public void SetEffect(int module,bool enabled,float[] parameters)
     {
         if (parameters.Length!=15) throw new ArgumentException(UiText.T("Se esperaban 15 valores."));

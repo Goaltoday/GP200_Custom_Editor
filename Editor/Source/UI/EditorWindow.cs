@@ -21,16 +21,28 @@ public sealed class LibraryEntry:System.ComponentModel.INotifyPropertyChanged
     public Stack<byte[]> Redo {get;}=new();
     internal bool AcceptStoredSnapshot(PresetDocument stored,Catalog catalog)
     {
-        if(ScenesDirty||DeviceSlot!=stored.Index||!PresetComparison.EquivalentFunctional(Document,stored,catalog))return false;
+        if(LoopDraft.HasValue||PanDirty||ScenesDirty||DeviceSlot!=stored.Index||!PresetComparison.EquivalentFunctional(Document,stored,catalog))return false;
         Original=stored.ToBytes();EditingBaseline=stored.ToBytes();return true;
     }
     public bool DeviceSnapshot {get;init;}
     public int? DeviceSlot {get;init;}
     public bool ScenesDirty {get;private set;}
     public void MarkSceneCaptured()=>ScenesDirty=true;
-    public void ConfirmSceneStore()=>ScenesDirty=false;
-    public void DiscardSceneChanges()=>ScenesDirty=false;
-    public bool Dirty=>ScenesDirty||PresetDirty;
+    internal (uint Original,uint Desired)? LoopDraft {get;private set;}
+    internal uint DisplayLoopWord=>LoopDraft?.Desired??Document.RoutingWord(1);
+    internal void StageEndpoint(uint desired){
+        uint original=LoopDraft?.Original??Document.RoutingWord(1);
+        LoopDraft=desired==original?null:(original,desired);
+    }
+    internal PresetDocument WorkingCopy(){
+        var copy=new PresetDocument(Document.ToBytes());
+        if(LoopDraft is {} draft)copy.SetRoutingWord(1,draft.Desired);
+        return copy;
+    }
+    internal bool PanDirty {get;set;}
+    public void ConfirmSceneStore(){ScenesDirty=false;PanDirty=false;LoopDraft=null;}
+    public void DiscardSceneChanges(){ScenesDirty=false;PanDirty=false;LoopDraft=null;}
+    public bool Dirty=>LoopDraft.HasValue||PanDirty||ScenesDirty||PresetDirty;
     bool PresetDirty=>Undo.Count==0&&Document.ToBytes().AsSpan().SequenceEqual(DeviceSlot.HasValue?EditingBaseline??Original:Original)?false:DeviceSlot.HasValue?
         !PresetComparison.EquivalentStoredSettings(Document,new PresetDocument(EditingBaseline??Original),SharedCatalog)||Undo.Count>0&&!PresetComparison.EquivalentFunctional(Document,new PresetDocument(EditingBaseline??Original),SharedCatalog):
         !Document.ToBytes().SequenceEqual(Original);
@@ -168,7 +180,7 @@ public sealed partial class EditorWindow:Window
         try
         {
             int target=destination??entry.Document.Index;
-            var service=new BankService();var saved=await service.SaveActiveAsync(target);
+            var service=new BankService();var saved=await service.SaveActiveAsync(target,entry.DeviceSlot,entry.LoopDraft);
             if(target==entry.Document.Index)
             {entry.ConfirmSceneStore();entry.Original=saved.ToBytes();entry.EditingBaseline=saved.ToBytes();entry.Document=saved;live?.AcceptSnapshot(saved);}
             else
@@ -189,9 +201,16 @@ public sealed partial class EditorWindow:Window
         try
         {
             var actual=await session.ReadCurrentAsync();
-            if(live!=session||liveBusy||livePump||pendingLive!=null)return;
+            BranchPan? pan=null;
+            if(ChainRouting.Enabled(actual.FxLoopMode)&&Mx42Integration.Supports(Mx42Capability.BranchPan)){
+                pan=await session.ReadBranchPanAsync();
+                if(pan!=null&&pan.Slot!=actual.Index)return;
+            }
+            if(live!=session||liveEntry!=entry||liveBusy||livePump||pendingLive!=null||sliderGesture)return;
+            bool panChanged=pan!=branchPan||panSession!=session;
+            branchPan=pan;panSession=session;
             session.AcceptSnapshot(actual);lastPolledSnapshotUtc=DateTime.UtcNow;
-            if(!PresetComparison.EquivalentFunctional(actual,entry.Document,catalog))
+            if(entry.Document.Index!=actual.Index||!PresetComparison.EquivalentFunctional(actual,entry.Document,catalog))
             {
                 changed=true;
                 session.AcceptSnapshot(actual);
@@ -200,14 +219,15 @@ public sealed partial class EditorWindow:Window
                     if(entry.Dirty)
                     {
                         string backup=Path.Combine(AppPaths.Backups,"departed-working");Directory.CreateDirectory(backup);
-                        File.WriteAllBytes(Path.Combine(backup,$"{BankService.Position(entry.Document.Index)}-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.prst"),entry.Document.ToBytes());
+                        File.WriteAllBytes(Path.Combine(backup,$"{BankService.Position(entry.Document.Index)}-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.prst"),entry.WorkingCopy().ToBytes());
                     }
-                    entry.Document=new PresetDocument(entry.Original);entry.EditingBaseline=null;entry.Undo.Clear();entry.Redo.Clear();
+                    entry.DiscardSceneChanges();entry.Document=new PresetDocument(entry.Original);entry.EditingBaseline=null;entry.Undo.Clear();entry.Redo.Clear();
                     OpenSnapshot(actual);liveEntry=current;liveEntry!.Undo.Clear();liveEntry.Redo.Clear();Render();
                 }
                 else{entry.Document=actual;RefreshLibrary();if(current==entry)Render();}
                 status.Text=UiText.T("GP-200 · Estado actualizado desde la pedalera.");
             }
+            else if(panChanged&&current==entry)RenderChainControls();
             // A physical STORE does not change the active sound, so comparing
             // active snapshots alone can never acknowledge that save.
             if(live==session&&liveEntry==entry&&entry.Dirty&&DateTime.UtcNow>=nextStoredCheck)
@@ -223,6 +243,9 @@ public sealed partial class EditorWindow:Window
                     RefreshLibrary();if(current==entry)Render();
                     status.Text=UiText.T("Guardado y verificado en GP-200.");
                 }
+                else if(live==session&&liveEntry==entry&&entry.ScenesDirty&&
+                    PresetComparison.EquivalentFunctional(entry.Document,stored,catalog))
+                    status.Text=UiText.T("PRST guardado; persistencia de Scenes sin verificar. La captura sigue pendiente.");
             }
         }
         catch(Exception error){if(live==session){DeviceSession.Current.Reset();live=null;liveEntry=null;liveButton.Content=UiText.T("Conectar · edición en vivo");Title=UiText.T("GP200 Replica · Editor local");status.Text=UiText.T("Conexión interrumpida: ")+error.Message;}}
@@ -265,12 +288,15 @@ public sealed partial class EditorWindow:Window
             if(icon!=null){icon.HorizontalAlignment=HorizontalAlignment.Stretch;icon.Width=blockWidth-6;icon.Margin=new Thickness(0);text.Children.Add(icon);}else text.Children.Add(Text(EffectLabel(doc,module),12,FontWeights.Bold,effect.Enabled?Accent:Muted));
             var button=new Button{Content=text,Width=blockWidth,Height=82,Margin=new Thickness(0),Background=module==selectedModule?Brush("#1A4B4E"):Brush("#151E28"),Padding=new Thickness(2)};
             button.ToolTip=UiText.T($"{EffectLabel(doc,module)} · {algorithm?.Name}\nArrastra el bloque a otra posición.");
-            button.AllowDrop=true;Point dragStart=default;
+            button.AllowDrop=true;Point? dragStart=null;
+            button.LostMouseCapture+=(_,_)=>dragStart=null;
+            button.PreviewMouseLeftButtonUp+=(_,_)=>dragStart=null;
             button.PreviewMouseLeftButtonDown+=(_,args)=>dragStart=args.GetPosition(button);
             button.PreviewMouseMove+=(_,args)=>
             {
-                if(args.LeftButton!=System.Windows.Input.MouseButtonState.Pressed)return;
-                var point=args.GetPosition(button);if(Math.Abs(point.X-dragStart.X)+Math.Abs(point.Y-dragStart.Y)<8)return;
+                if(dragStart is not Point origin||args.LeftButton!=System.Windows.Input.MouseButtonState.Pressed)return;
+                var point=args.GetPosition(button);if(Math.Abs(point.X-origin.X)+Math.Abs(point.Y-origin.Y)<8)return;
+                dragStart=null;
                 StartChainDrag(button,new DataObject("GP200.Module",module));
             };
             int blockPosition=chainPosition-1;
@@ -288,14 +314,12 @@ public sealed partial class EditorWindow:Window
         if(!parallel)AddGap(chainPosition);
         void AddGap(int position)
         {
-            var gap=new StackPanel{Tag=$"chain-gap-{position}",MinWidth=18,MinHeight=96,VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent,AllowDrop=true,Margin=new Thickness(0,0,4,0)};
+            var gap=new StackPanel{Tag=$"chain-gap-{position}",MinWidth=22,MinHeight=96,VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent,AllowDrop=true};
             foreach(bool returnNode in new[]{false,true})
                 if(doc.RoutingRaw[returnNode?1:0]==position)
                 {
-                    var node=new Border{Tag=returnNode?"chain-return":"chain-send",Width=18,Height=22,CornerRadius=new CornerRadius(9),Background=Brush(returnNode?"#8750D9":"#3177DC"),Margin=new Thickness(0,2,0,2),Cursor=System.Windows.Input.Cursors.SizeAll,Child=new TextBlock{Text=returnNode?"↓":"↑",FontSize=17,FontWeight=FontWeights.Bold,Foreground=Brushes.White,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
-                    node.ToolTip=(returnNode?"Return":"Send")+" · "+UiText.T("Arrastra este nodo a otro hueco de la cadena.");Point nodeStart=default;
-                    node.PreviewMouseLeftButtonDown+=(_,args)=>nodeStart=args.GetPosition(node);
-                    node.MouseMove+=(_,args)=>{if(args.LeftButton==System.Windows.Input.MouseButtonState.Pressed&&(args.GetPosition(node)-nodeStart).Length>5)StartChainDrag(node,new DataObject("GP200.Loop",returnNode));};gap.Children.Add(node);
+                    var node=new ChainEndpointHandle(returnNode,22,source=>StartChainDrag(source,new DataObject("GP200.Loop",returnNode)));
+                    gap.Children.Add(node);
                 }
             if(catalog.IsMx42&&ChainRouting.Enabled(doc.FxLoopMode)&&ChainRouting.Boundary(doc)==position)
             {

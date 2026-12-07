@@ -140,9 +140,17 @@ public sealed class BankService
         do{actual=await ReadAsync(slot);if(Equivalent(expected,actual))return actual;await Task.Delay(100);}while(timer.ElapsedMilliseconds<3000);
         throw new IOException(UiText.T("La lectura de ")+Position(slot)+UiText.T(" no coincide con la escritura. No se ha repetido el envío. Copia previa: ")+LastBackupDirectory);
     }
-    public async Task<PresetDocument> SaveActiveAsync(int slot)
+    public Task<PresetDocument> SaveActiveAsync(int slot)=>SaveActiveAsync(slot,null,null);
+    internal async Task<PresetDocument> SaveActiveAsync(int slot,int? expectedSource,(uint Original,uint Desired)? loop)
     {
         using var operationContext=session.Enter();
+        if(loop is {} draft && expectedSource is int source){
+            CheckSlot(slot);
+            var tx=new Mx42PresetTransactions("save-loop",session);LastBackupDirectory=tx.DirectoryPath;
+            if(source==slot)await tx.SaveLoopAsync(source,draft.Original,draft.Desired);
+            else await tx.SaveLoopAsAsync(source,slot,draft.Original,draft.Desired);
+            return await ReadAsync(slot);
+        }
         if(CatalogRuntime.Current.IsMx42)
         {
             CheckSlot(slot);await operations.WaitAsync();
