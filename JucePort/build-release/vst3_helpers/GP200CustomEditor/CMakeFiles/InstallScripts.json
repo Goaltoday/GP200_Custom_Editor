@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"D:/Development/CODEX/VST/GP200_Custom_Editor/JucePort/build-release/vst3_helpers/GP200CustomEditor/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

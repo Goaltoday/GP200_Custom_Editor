@@ -1,0 +1,2 @@
+#pragma code_page(65001)
+1 /* CREATEPROCESS_MANIFEST_RESOURCE_ID */ 24 /* RT_MANIFEST */ "D:/Development/CODEX/VST/GP200_Custom_Editor/JucePort/build-ninja/vst3_helpers/GP200CustomEditor/CMakeFiles/vst3_helper.dir/embed.manifest"

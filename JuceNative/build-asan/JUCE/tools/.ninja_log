@@ -1,0 +1,18 @@
+# ninja log v7
+18	115	8163062530277360	D:/Development/CODEX/VST/GP200_Custom_Editor/JuceNative/build-asan/JUCE/tools/CMakeFiles/cmake.verify_globs	7bc247c92eee9dec
+162	2643	8163023291016858	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics_Sheenbidi.c.obj	e3130f8ea39acedc
+178	3338	8163023291175595	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics_libjpg_2.c.obj	582a29151aec37c6
+185	4805	8163023291250010	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics_libjpg_3.c.obj	dc9c04faa133c4d6
+169	5051	8163023291091262	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics_libjpg_1.c.obj	a00b802ee33700a6
+191	5547	8163023291309543	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics_libpng.c.obj	b337ced34ffd27a6
+4857	5747	8163023337981015	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_core/juce_core_CompilationTime.cpp.obj	b7878e632618b0c3
+198	6298	8163023291383954	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics_lunasvg.c.obj	cb96b5a478f585cf
+5085	7588	8163023340253076	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_core/juce_core_zlib.c.obj	b181dcbf03c2b794
+139	7810	8163023290791431	extras/Build/juceaide/CMakeFiles/juceaide.dir/Main.cpp.obj	3c960024bd6b6555
+144	8354	8163023290838269	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/juce_build_tools/juce_build_tools.cpp.obj	b42a540aee358a43
+2734	9815	8163023316738748	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_events/juce_events.cpp.obj	dab63dd9c8f6f230
+3417	16846	8163023323569812	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_core/juce_core.cpp.obj	44c494b84b7f0dbb
+149	42079	8163023290887872	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics.cpp.obj	65cd1ffd20bdf665
+155	43750	8163023290942437	extras/Build/juceaide/CMakeFiles/juceaide.dir/__/__/__/modules/juce_graphics/juce_graphics_Harfbuzz.cpp.obj	4ca1299c96856b5e
+43751	44195	8163023726979318	extras/Build/juceaide/juceaide_artefacts/Custom/juceaide.exe	c5d26d8192abeeb5
+18	114	8163080613359302	D:/Development/CODEX/VST/GP200_Custom_Editor/JuceNative/build-asan/JUCE/tools/CMakeFiles/cmake.verify_globs	7bc247c92eee9dec
