@@ -15,7 +15,7 @@ This project is not an official Valeton product and is not endorsed by the hardw
 
 ## Features
 
-- Hecho para poder aprovechar al máximo el custom firmware.
+- 100% compstible with custom firmware. https://github.com/Goaltoday/GP-200-FIRMWARE-MODS
 - Live effect editing, parameters, bypass, insert-based block ordering, Undo/Redo and double-click reset.
 - Preset library, Save and Save As, import/export, backup and verified device readback.
 - Manage signal chain.
