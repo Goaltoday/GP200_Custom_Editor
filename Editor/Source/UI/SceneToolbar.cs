@@ -54,13 +54,16 @@ internal sealed class SceneToolbar:StackPanel
     }
     void Refresh()
     {
-        bool enabled=Status.HasValue&&Status!=4;Toggle.IsChecked=enabled;Toggle.IsEnabled=connected&&Status.HasValue&&!busy&&!paused;
+        // Keep the toolbar width while the new preset's Scene status is pending.
+        // Status stays null so no previous Scene is highlighted or actionable.
+        bool enabled=Status.HasValue?Status!=4:connected&&Slot.HasValue&&Toggle.IsChecked==true;
+        Toggle.IsChecked=enabled;Toggle.IsEnabled=connected&&Status.HasValue&&!busy&&!paused;
         Toggle.Foreground=enabled?onForeground:Brushes.LightGray;
         Choices.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
         for(int i=0;i<8;i++)
         {
             Buttons[i].Visibility=i<4||Mx42SceneUsb.Universal?Visibility.Visible:Visibility.Collapsed;
-            Buttons[i].IsEnabled=connected&&enabled&&!busy&&!paused;
+            Buttons[i].IsEnabled=enabled&&Toggle.IsEnabled;
             Buttons[i].Background=Status==SceneMailbox.StatusFor(i)?selectedBackground:normalBackground;
             Buttons[i].Foreground=Status==SceneMailbox.StatusFor(i)?Brushes.White:Brushes.LightGray;
             Buttons[i].FontWeight=Status==SceneMailbox.StatusFor(i)?FontWeights.Bold:FontWeights.Normal;
