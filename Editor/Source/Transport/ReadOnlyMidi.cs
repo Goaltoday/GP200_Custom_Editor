@@ -125,6 +125,20 @@ public static class ReadOnlyMidi
         return devices;
     }
     static uint FindInput()=>SelectConfiguredPort(InputPorts(),portPreferences.Value.MidiInputName,"input");
+    [DllImport(Library)]static extern uint midiOutShortMsg(IntPtr handle,uint message);
+    internal static async Task SelectSceneAsync(int scene,int channel)
+    {
+        if(!Mx42SceneUsb.Universal||channel is <1 or >16||scene!=255&&scene is <0 or >7)throw new ArgumentOutOfRangeException();
+        int value=scene==255?5:scene<4?scene+1:scene+2;
+        await Gate.WaitAsync();
+        try
+        {
+            Check(midiOutOpen(out var output,FindOutput(),UIntPtr.Zero,UIntPtr.Zero,0),"Open GP-200 MIDI");
+            try{Check(midiOutShortMsg(output,(uint)((0xb0+channel-1)|(80<<8)|(value<<16))),"Scene CC80");}
+            finally{Check(midiOutClose(output),"Close GP-200 MIDI");}
+        }
+        finally{Gate.Release();}
+    }
     static uint FindOutput()=>SelectConfiguredPort(OutputPorts(),portPreferences.Value.MidiOutputName,"output");
     internal static uint SelectConfiguredPort(IEnumerable<(uint Id,string Name)> devices,string? selected,string direction)
     {

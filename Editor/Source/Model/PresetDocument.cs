@@ -213,17 +213,17 @@ public sealed class PresetDocument
         if(defaults.Any(p=>p.Slot<0||p.Slot>=15))throw new ArgumentException(UiText.T("ID de parámetro fuera de rango."));
         int effect=Find(20,72,r=>data[r.Offset+4]==module).Offset;
         int? cabinet=matchCabinet&&module==3&&algorithm.CabinetCode.HasValue?Find(20,72,r=>data[r.Offset+4]==5).Offset:null;
-        if(algorithm.IsPeq){
+        if(algorithm.IsPeq||algorithm.Code>>24==0xeb&&algorithm.Parameters.Count>13){
             uint tag=RoutingWord(module);
             if((module==0&&(tag>>16)==0x504e&&(byte)tag<=200&&(byte)(tag>>8)<=200)||
                (module==1&&ChainFx.Mode(tag)!=0))
-                throw new InvalidOperationException("High Cut shares a routing word here. Choose another block to keep Pan / CHAIN+FX.");
+                throw new InvalidOperationException("This parameter shares a routing word here. Choose another block to keep Pan / CHAIN+FX.");
         }
         SetU32(effect+8,algorithm.Code);
         // Policy: preserve bytes for slots absent from XML. The native constructor
         // does not establish zero defaults for every unused slot.
         foreach(var parameter in defaults)SetFloat(effect+12+4*parameter.Slot,parameter.Value);
-        if(algorithm.StereoSlot is int stereo)SetU32(effect+12+4*(stereo+1),Catalog.StereoStamp);
+        if(algorithm.StereoSlot is int stereo)SetU32(effect+12+4*(stereo+1),algorithm.SelectorStamp);
         foreach(var record in Records.Where(r=>(r.Type==12&&r.Length>=16||r.Type==16&&r.Length>=8)&&data[r.Offset+5]==module))SetU16(record.Offset+6,0);
         // Local optional CAB association; live firmware defaults are modeled separately.
         if(cabinet.HasValue)SetU32(cabinet.Value+8,algorithm.CabinetCode!.Value);
@@ -303,7 +303,7 @@ public sealed class PresetDocument
         if(algorithm?.StereoSlot==slot)
         {
             if(value!=0&&value!=1)throw new ArgumentOutOfRangeException(nameof(value));
-            values[slot+1]=BitConverter.UInt32BitsToSingle(Catalog.StereoStamp);
+            values[slot+1]=BitConverter.UInt32BitsToSingle(algorithm.SelectorStamp);
         }
         if(changed?.Kind=="Switch"&&changed.Power&&values[slot]!=effect.Parameters[slot]&&algorithm!=null)
             foreach(var bound in algorithm.Parameters.Where(p=>p.Bind==slot))values[bound.Slot]=value>0?4:Catalog.DefaultValue(bound.Default);

@@ -28,7 +28,7 @@ public sealed class LiveEditing
         var identity=await session.Read(ReadQuery.Identity);Check(identity);
         var state=await session.Read(ReadQuery.State);Check(state);
         ushort format=BinaryPrimitives.ReadUInt16LittleEndian(state.Records.Single(r=>r.Type==0x1007).Value);
-        if(discoverIntegration&&SharedCatalog.IsMx42){await Mx42Integration.Probe();await Mx42Integration.ReadNamNames(SharedCatalog);}
+        if(discoverIntegration&&SharedCatalog.IsMx42){await Mx42Integration.Probe();await Mx42Integration.ReadNamNames(SharedCatalog);await SharedCatalog.DiscoverFx();}
         var active=await session.Read(ReadQuery.ActivePreset);Check(active);
         var settings=new DeviceSettings(state.Records);
         var document=PresetDocument.FromSnapshot(active.Records,format);if(Mx42ChainUsb.Available)Mx42ChainUsb.Normalize(document,await Mx42ChainUsb.Read());
@@ -205,7 +205,7 @@ public sealed class LiveEditing
                 {
                     if(!float.IsFinite(b.Parameters[slot]))throw new InvalidDataException(UiText.T("No se puede enviar un parámetro no finito."));
                     byte[] value=new byte[12];value[0]=(byte)module;value[1]=(byte)slot;
-                    // Native 0x5675b0 leaves the two reserved bytes unassigned. We use zero.
+                    // Set the two reserved bytes to zero.
                     BinaryPrimitives.WriteUInt32LittleEndian(value.AsSpan(4),b.Code);
                     BinaryPrimitives.WriteSingleLittleEndian(value.AsSpan(8),b.Parameters[slot]);edits.Add(Frame(5,value));
                 }
@@ -296,6 +296,7 @@ public sealed class LiveEditing
         {
             pre=await session.Read(ReadQuery.ActivePreset);Check(pre);
             if(!Same(Baseline,await Normalize(pre)))throw new IOException(UiText.T("El preset de la pedalera ha cambiado. Vuelve a conectar para leer su estado actual; no se ha enviado la edición."));
+            await SharedCatalog.CheckFx(candidate,Baseline);
             // Separate edits: firmware does not retain every repeated partial
             // type-5 TLV when algorithm+parameters share one logical message.
             using var activeOperation=Mx42Policy.ActiveOperation(Baseline.Index);

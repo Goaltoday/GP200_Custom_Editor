@@ -8,7 +8,7 @@ public sealed record Mx42PresetBundle(string Schema,byte[] BasePreset,byte[] Liv
 {
     static string Hash(params byte[][] parts){using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);foreach(var p in parts)h.AppendData(p);return Convert.ToHexString(h.GetHashAndReset());}
     internal static Mx42PresetBundle Create(PresetDocument live,Mx42SceneSnapshot snapshot)
-    {var b=snapshot.HasBase?snapshot.ApplySceneWords(live,SceneLayout.BaseWords):new PresetDocument(live.ToBytes());var x=b.ToBytes();var y=live.ToBytes();var z=snapshot.ToBytes();return new("gp200-mx42-scene-preset/v1",x,y,z,Hash(x,y,z));}
+    {var b=snapshot.HasBase?snapshot.ApplySceneWords(live,snapshot.BaseWords):new PresetDocument(live.ToBytes());var x=b.ToBytes();var y=live.ToBytes();var z=snapshot.ToBytes();return new("gp200-mx42-scene-preset/v1",x,y,z,Hash(x,y,z));}
     public void Save(string path){Validate();File.WriteAllText(path,JsonSerializer.Serialize(this,new JsonSerializerOptions{WriteIndented=true}));}
     public static Mx42PresetBundle Load(string path)
     {if(new FileInfo(path).Length>128*1024)throw new InvalidDataException("Scene backup exceeds 128 KiB.");var b=JsonSerializer.Deserialize<Mx42PresetBundle>(File.ReadAllText(path))??throw new InvalidDataException("Empty Scene backup.");b.Validate();return b;}
@@ -18,7 +18,7 @@ public sealed record Mx42PresetBundle(string Schema,byte[] BasePreset,byte[] Liv
         if(!CatalogRuntime.Current.IsMx42)throw new NotSupportedException("An MX42 Scene bundle requires the MX42 profile.");
         var b=new PresetDocument(BasePreset);var live=new PresetDocument(LivePreset);_=BankService.Replacement(b.Index,b);_=BankService.Replacement(live.Index,live);var s=new Mx42SceneSnapshot(Snapshot);
         if(s.HasScenes&&!s.HasBase)throw new InvalidDataException("The saved BASE no longer matches the active topology. Save the preset first before copying its Scene bank.");
-        var common=s.ApplySceneWords(b,SceneLayout.LiveWords);
+        var common=s.ApplySceneWords(b,s.LiveWords);
         if(!PresetComparison.EquivalentFunctional(common,live,CatalogRuntime.Current))throw new InvalidDataException("BASE and live preset differ outside Scene-owned state.");
         var d=s.ToBytes();if(live.Index!=s.Slot||b.Index!=s.Slot||!live.Chain.SequenceEqual(d.AsSpan(SceneLayout.Order,SceneLayout.BlockCount).ToArray()))throw new InvalidDataException("Scene identity/order does not match the native preset.");
         for(int m=0;m<11;m++)
@@ -29,22 +29,36 @@ public sealed record Mx42PresetBundle(string Schema,byte[] BasePreset,byte[] Liv
         }
         for(int m=0;m<11;m++)
         {
-            int expected=CatalogRuntime.Current.SceneMask(m,live.GetEffect(m).Code);
+            var effect=live.GetEffect(m);
+            int expected=CatalogRuntime.Current.SceneMask(m,effect.Code);
+            if(CatalogRuntime.Current.Find(m,effect.Code) is {FamilyId:8,StereoSlot:int input} algorithm)
+            {
+                algorithm.ValidateDelay(effect);
+                algorithm.ValidateDelay(b.GetEffect(m));
+                foreach(int state in s.AllStates)
+                {
+                    if(state==s.BaseWords&&!s.HasBase||state<s.BaseWords&&!s.HasScenes)continue;
+                    int at=state+SceneLayout.BlockWordBytes*m+4*input;
+                    if(BinaryPrimitives.ReadSingleLittleEndian(d.AsSpan(at)) is not (0 or 1)||
+                        state>=s.BaseWords&&BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at+4))!=algorithm.SelectorStamp)
+                        throw new InvalidDataException($"Invalid Scene Input in block {m+1}.");
+                }
+            }
             if(s.Mask(m)!=expected)throw new InvalidDataException($"Scene mask mismatch in slot {m+1} (0x{s.Mask(m):X4}, expected 0x{expected:X4}).");
         }
         if(s.HasScenes)
         {
-            foreach(int offset in SceneLayout.StoredStates)for(int m=0;m<11;m++)foreach(var parameter in CatalogRuntime.Current.Find(m,live.GetEffect(m).Code)!.Parameters)
+            foreach(int offset in s.StoredStates)for(int m=0;m<11;m++)foreach(var parameter in CatalogRuntime.Current.Find(m,live.GetEffect(m).Code)!.Parameters)
             {float value=BinaryPrimitives.ReadSingleLittleEndian(d.AsSpan(offset+4*(m*15+parameter.Slot)));if(!float.IsFinite(value))throw new InvalidDataException("Scene owns a nonfinite DSP parameter.");}
-            var scenes=Enumerable.Range(0,4).Select(a=>s.ApplySceneWords(live,SceneLayout.SceneAt(a))).ToArray();var topology=Mx42ChainConfig.Read(b);
+            var scenes=Enumerable.Range(0,s.Count).Select(a=>s.ApplySceneWords(live,SceneLayout.SceneAt(a))).ToArray();var topology=Mx42ChainConfig.Read(b);
             foreach(var scene in scenes.Append(b))
             {
                 for(int m=0;m<11;m++)foreach(var parameter in CatalogRuntime.Current.Find(m,scene.GetEffect(m).Code)!.Parameters)if(!float.IsFinite(scene.GetEffect(m).Parameters[parameter.Slot]))throw new InvalidDataException("Scene owns a nonfinite DSP parameter.");
                 var c=Mx42ChainConfig.Read(scene);if(c.Start!=topology.Start||c.Split!=topology.Split||c.End!=topology.End)throw new InvalidDataException("Scene CHAIN topology differs from its base.");
             }
-            if(Sc10Capacity.Estimate(b,scenes)>SceneLayout.Sc10Capacity)throw new InvalidDataException("Scene bank exceeds the existing lossless SC10 capacity. No preset replacement sent.");
+            if((s.Wide?Sc10Capacity.WideSize(s):Sc10Capacity.Estimate(b,scenes))>SceneLayout.Sc10Capacity)throw new InvalidDataException("Scene bank exceeds the existing lossless SC10 capacity. No preset replacement sent.");
         }
-        if(!SameWords(live,s.ApplySceneWords(live,SceneLayout.LiveWords))||s.HasBase&&!SameWords(b,s.ApplySceneWords(b,SceneLayout.BaseWords)))throw new InvalidDataException("Scene BASE/live words differ from their PRST.");return s;
+        if(!SameWords(live,s.ApplySceneWords(live,s.LiveWords))||s.HasBase&&!SameWords(b,s.ApplySceneWords(b,s.BaseWords)))throw new InvalidDataException("Scene BASE/live words differ from their PRST.");return s;
     }
     internal static bool SameWords(PresetDocument a,PresetDocument b)=>Enumerable.Range(0,11).All(m=>a.GetEffect(m).Enabled==b.GetEffect(m).Enabled&&a.GetEffect(m).Parameters.Select(BitConverter.SingleToUInt32Bits).SequenceEqual(b.GetEffect(m).Parameters.Select(BitConverter.SingleToUInt32Bits)));
 }
@@ -102,7 +116,7 @@ public sealed class Mx42PresetTransactions
         var after=await bank.ActiveAsync();
         if(!Same(WithRuntimeExp(target,after),after))throw new IOException("Live native preset readback differs; no retry sent.");
         var current=await Mx42SceneUsb.Read();
-        await Mx42SceneUsb.Restore(source.PrepareRestore(target,current),current.Revision);
+        await Mx42SceneUsb.ApplyBank(source,target,current);
     }
     async Task EnsureSceneState()
     {
@@ -126,6 +140,7 @@ public sealed class Mx42PresetTransactions
     async Task Write(int slot,Mx42PresetBundle bundle)
     {
         RequireWrite();var source=bundle.Validate();if(!source.HasBase)source=source.WithBaseFromLive();var baseDoc=At(new PresetDocument(bundle.BasePreset),slot);var liveDoc=At(new PresetDocument(bundle.LivePreset),slot);
+        if(source.Wide&&!Mx42SceneUsb.Universal)throw new NotSupportedException("Eight Scenes require Scenes Universal.");
         await Mx42Integration.ValidatePresetPlan(baseDoc);
         await EnsureSceneState();
         // Invalidate destination Scene RAM through the existing native load path.
@@ -136,7 +151,7 @@ public sealed class Mx42PresetTransactions
         await Select(slot);
         if(!Same(baseDoc,await bank.ReadAsync(slot)))throw new IOException("Native PRST replacement readback differs. Backup: "+DirectoryPath);
         var destination=await Mx42SceneUsb.Read();var baseBank=source.HasBase?source.AtBase():source.WithLive(baseDoc,255);
-        var restored=await Mx42SceneUsb.Restore(baseBank.PrepareRestore(baseDoc,destination),destination.Revision);
+        var restored=await Mx42SceneUsb.ApplyBank(baseBank,baseDoc,destination);
         // STORE samples LIVE, which can inherit the clock tempo and physical EXP.
         // Stage the patch values only, preserving clock settings and EXP bindings.
         var live=await LiveEditing.ConnectCurrentAsync();
@@ -256,9 +271,7 @@ public sealed class Mx42PresetTransactions
     {var p=new PresetDocument(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"Data","clear-default-gp200-1.8.2.prst")));await WritePlain(slot,p);}
     async Task WritePlain(int slot,PresetDocument p)
     {
-        RequireWrite();var target=At(p,slot);
-        for(int m=0;m<11;m++)
-        {var effect=target.GetEffect(m);if(!CatalogRuntime.Current.Identity(m,effect.Code).Known)throw new InvalidDataException("Unknown MX42 effect identity; no replacement sent.");foreach(var parameter in CatalogRuntime.Current.Find(m,effect.Code)?.Parameters??[])if(!float.IsFinite(effect.Parameters[parameter.Slot]))throw new InvalidDataException("Nonfinite DSP parameter; no replacement sent.");}
+        RequireWrite();var target=PlainCopy(slot,p);
         await Mx42Integration.ValidatePresetPlan(target);await EnsureSceneState();await Select(slot==0?1:0);modified.Add(slot);
         using(var operation=Mx42Policy.ReplacementOperation(slot))await Send(BankService.Replacement(slot,target).ToArray());await Select(slot);
         var current=await Mx42SceneUsb.Read();var empty=current.WithoutScenes();
@@ -270,8 +283,22 @@ public sealed class Mx42PresetTransactions
         if(!Same(target,stored)||finalBank.HasScenes)
         {File.WriteAllBytes(Path.Combine(DirectoryPath,"plain-expected.prst"),target.ToBytes());File.WriteAllBytes(Path.Combine(DirectoryPath,"plain-actual.prst"),stored.ToBytes());File.WriteAllBytes(Path.Combine(DirectoryPath,"plain-bank.bin"),finalBank.ToBytes());throw new IOException("Empty Scene bank/preset did not persist. Backup: "+DirectoryPath);}
     }
+    static PresetDocument PlainCopy(int slot,PresetDocument p)
+    {
+        var copy=At(p,slot);
+        var catalog=CatalogRuntime.Current;
+        catalog.PrepareDelayInputs(copy);
+        for(int m=0;m<11;m++)
+        {
+            var effect=copy.GetEffect(m);
+            var algorithm=catalog.Find(m,effect.Code)??throw new InvalidDataException("Unknown MX42 effect identity. No replacement sent.");
+            if(algorithm.Parameters.Any(param=>!float.IsFinite(effect.Parameters[param.Slot])))
+                throw new InvalidDataException("Nonfinite DSP parameter. No replacement sent.");
+        }
+        return copy;
+    }
     public Task ReplaceManyAsync(int first,IReadOnlyList<PresetDocument> docs,IProgress<int>? progress=null)=>Transaction(async()=>
-    {if(first<0||first+docs.Count>256)throw new ArgumentOutOfRangeException(nameof(first));foreach(var d in docs)_=BankService.Replacement(first,d);for(int i=0;i<docs.Count;i++)await Backup(first+i);for(int i=0;i<docs.Count;i++){await WritePlain(first+i,docs[i]);progress?.Report(i+1);}return true;},true);
+    {if(first<0||first+docs.Count>256)throw new ArgumentOutOfRangeException(nameof(first));for(int i=0;i<docs.Count;i++)_=BankService.Replacement(first+i,PlainCopy(first+i,docs[i]));for(int i=0;i<docs.Count;i++)await Backup(first+i);for(int i=0;i<docs.Count;i++){await WritePlain(first+i,docs[i]);progress?.Report(i+1);}return true;},true);
     public Task CopyBankAsync(int source,int destination,bool move=false)=>Transaction(async()=>
     {CheckBank(source,destination);if(source==destination)return true;var a=new List<Mx42PresetBundle>();for(int i=0;i<4;i++)a.Add(await Backup(source+i));for(int i=0;i<4;i++)await Backup(destination+i);for(int i=0;i<4;i++)await Write(destination+i,a[i]);if(move)for(int i=0;i<4;i++)await WriteEmpty(source+i);return true;},true);
     public Task SwapBankAsync(int first,int second)=>Transaction(async()=>

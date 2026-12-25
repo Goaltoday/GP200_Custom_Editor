@@ -10,7 +10,7 @@
     <Authors>Goaltoday</Authors>
     <Copyright>Copyright (C) 2026 Goaltoday</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
-    <InformationalVersion>Stock-Custom.20261219</InformationalVersion>
+    <InformationalVersion>Stock-Custom.20261225.ScenesUniversal</InformationalVersion>
     <RootNamespace>Gp200.Replica</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>
@@ -31,6 +31,7 @@
     <Content Include="Data\OfficialImages\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\ui-es-extra.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\ui-en-extra.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\fxlab-targets.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\mx42-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\algorithms.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\midi-control-list.json" CopyToOutputDirectory="PreserveNewest" />

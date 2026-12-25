@@ -8,7 +8,7 @@ internal sealed class SceneToolbar:StackPanel
 {
     internal readonly CheckBox Toggle=new(){Content="Enable Scenes",Tag="scene-toggle",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,12,0)};
     internal readonly StackPanel Choices=new(){Orientation=Orientation.Horizontal};
-    internal readonly Button[] Buttons=new Button[4];
+    internal readonly Button[] Buttons=new Button[8];
     internal Func<int,Task<int>> Execute {get;set;}=_=>throw new InvalidOperationException("Disconnected");
     internal Action<Exception>? Failed;
     internal int? Status {get;private set;}
@@ -22,14 +22,14 @@ internal sealed class SceneToolbar:StackPanel
         Children.Add(Toggle);Children.Add(Choices);
         Toggle.Click+=async(_,_)=>await Run(Status==4?2:1);
         Toggle.ToolTip=L("Enable/disable Scenes. The switch follows the confirmed GP-200 state.","Activa o desactiva Escenas. El interruptor refleja el estado confirmado de la GP-200.");
-        for(int i=0;i<4;i++)
+        for(int i=0;i<8;i++)
         {
-            int scene=i;var button=new Button{Content=((char)('A'+i)).ToString(),Tag=$"scene-{i}",MinWidth=32,Padding=new Thickness(9,7,9,7),Margin=new Thickness(2,0,2,0)};Buttons[i]=button;
+            int scene=i;var button=new Button{Content=((char)('A'+i)).ToString(),Tag=$"scene-{i}",MinWidth=25,Padding=new Thickness(5,7,5,7),Margin=new Thickness(1,0,1,0)};Buttons[i]=button;
             button.ToolTip=L("Click to recall. Click the active Scene again to return to BASE on supported firmware. Right-click to capture. Save to retain Scenes.","Pulsa para recuperar. Pulsa de nuevo la escena activa para volver a BASE en firmware compatible. Clic derecho para capturar. Guarda para conservar las escenas.");
-            button.Click+=async(_,_)=>await Run(3+scene);
+            button.Click+=async(_,_)=>await Run(scene<4?3+scene:7+scene);
             bool captureGesture=false;
             button.PreviewMouseRightButtonDown+=(_,e)=>{captureGesture=true;button.CaptureMouse();e.Handled=true;};
-            button.PreviewMouseRightButtonUp+=async(_,e)=>{e.Handled=true;bool capture=captureGesture&&new Rect(0,0,button.ActualWidth,button.ActualHeight).Contains(e.GetPosition(button));captureGesture=false;if(button.IsMouseCaptured)button.ReleaseMouseCapture();if(capture)await Run(7+scene);};
+            button.PreviewMouseRightButtonUp+=async(_,e)=>{e.Handled=true;bool capture=captureGesture&&new Rect(0,0,button.ActualWidth,button.ActualHeight).Contains(e.GetPosition(button));captureGesture=false;if(button.IsMouseCaptured)button.ReleaseMouseCapture();if(capture)await Run(scene<4?7+scene:11+scene);};
             button.LostMouseCapture+=(_,_)=>captureGesture=false;
             Choices.Children.Add(button);
         }
@@ -41,7 +41,7 @@ internal sealed class SceneToolbar:StackPanel
         if(!ready||Slot!=slot)Status=null;
         Slot=slot;connected=ready;Refresh();
     }
-    internal void Confirm(int? status){if(status is <0 or >5)throw new ArgumentOutOfRangeException();Status=status;Refresh();}
+    internal void Confirm(int? status){if(status is <0 or >9)throw new ArgumentOutOfRangeException();Status=status;Refresh();}
     internal void Pause(bool value){paused=value;Refresh();}
     internal async Task Run(int command)
     {
@@ -57,12 +57,13 @@ internal sealed class SceneToolbar:StackPanel
         bool enabled=Status.HasValue&&Status!=4;Toggle.IsChecked=enabled;Toggle.IsEnabled=connected&&Status.HasValue&&!busy&&!paused;
         Toggle.Foreground=enabled?onForeground:Brushes.LightGray;
         Choices.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
-        for(int i=0;i<4;i++)
+        for(int i=0;i<8;i++)
         {
+            Buttons[i].Visibility=i<4||Mx42SceneUsb.Universal?Visibility.Visible:Visibility.Collapsed;
             Buttons[i].IsEnabled=connected&&enabled&&!busy&&!paused;
-            Buttons[i].Background=Status==i?selectedBackground:normalBackground;
-            Buttons[i].Foreground=Status==i?Brushes.White:Brushes.LightGray;
-            Buttons[i].FontWeight=Status==i?FontWeights.Bold:FontWeights.Normal;
+            Buttons[i].Background=Status==SceneMailbox.StatusFor(i)?selectedBackground:normalBackground;
+            Buttons[i].Foreground=Status==SceneMailbox.StatusFor(i)?Brushes.White:Brushes.LightGray;
+            Buttons[i].FontWeight=Status==SceneMailbox.StatusFor(i)?FontWeights.Bold:FontWeights.Normal;
         }
     }
 }
@@ -128,11 +129,11 @@ public sealed partial class EditorWindow
             if(before.Index!=entry.DeviceSlot)throw new IOException("Active preset changed. No Scene command sent.");
             var (actual,returnedToBase)=await SceneMailbox.ToolbarCommand(before,command,Path.Combine(folder,"response.json"));
             var after=await session.ReadCurrentAsync();if(after.Index!=before.Index)throw new IOException("Active preset changed during Scene command. No command was repeated.");
-            if(command>=3&&!returnedToBase&&actual!=(command-3)%4||command==1&&actual!=4||command==2&&actual==4)throw new IOException("The GP-200 did not confirm the requested Scene operation. No command was repeated.");
-            session.AcceptSnapshot(after);entry.Document=after;if(command>=7)entry.MarkSceneCaptured();desiredLive=null;pendingLive=null;
+            if(command>=3&&!returnedToBase&&actual!=SceneMailbox.StatusFor(SceneMailbox.Index(command))||command==1&&actual!=4||command==2&&actual==4)throw new IOException("The GP-200 did not confirm the requested Scene operation. No command was repeated.");
+            session.AcceptSnapshot(after);entry.Document=after;if(SceneMailbox.IsCapture(command))entry.MarkSceneCaptured();desiredLive=null;pendingLive=null;
             EditorAuditLog.SupplementBytes(Path.Combine(folder,"after.prst"),after.ToBytes());
             RefreshLibrary();Render();nextSceneStatus=DateTime.UtcNow.AddSeconds(2);
-            status.Text=returnedToBase?"BASE":command>=7?(UiText.Language=="es"?$"Escena {(char)('A'+command-7)} capturada. Guardar conserva las escenas.":$"Scene {(char)('A'+command-7)} captured. Save to retain Scenes."):(actual<4?$"Scene {(char)('A'+actual)}":actual==4?"Scenes OFF":"Scenes ON");
+            status.Text=returnedToBase?"BASE":SceneMailbox.IsCapture(command)?(UiText.Language=="es"?$"Escena {(char)('A'+SceneMailbox.Index(command))} capturada. Guardar conserva las escenas.":$"Scene {(char)('A'+SceneMailbox.Index(command))} captured. Save to retain Scenes."):(actual is not (4 or 5)?$"Scene {(char)('A'+(actual<4?actual:actual-2))}":actual==4?"Scenes OFF":"Scenes ON");
             return actual;
         }
         finally{liveBusy=false;IsEnabled=true;}

@@ -16,6 +16,7 @@ internal sealed class LocalSceneFile
     {
         if(new FileInfo(path).Length>128*1024)throw new InvalidDataException("Scene file exceeds 128 KiB.");
         original=File.ReadAllBytes(path);
+        Catalog.UseFx(CatalogRuntime.Current);
         using var scope=context.Enter();
         using var reader=new StreamReader(new MemoryStream(original));
         bundle=ScenePresetBundle.Parse(reader.ReadToEnd(),this).Mx42!;
@@ -31,10 +32,13 @@ internal sealed class LocalSceneFile
         var target=CatalogRuntime.Current;
         var doc=Document;
         var source=new Mx42SceneSnapshot(bundle.Snapshot);
+        if(source.Wide&&!Mx42SceneUsb.Universal)throw new NotSupportedException("This device does not support eight Scenes.");
         var adapted=source;
         for(int m=0;m<11;m++)
         {
             uint code=doc.GetEffect(m).Code;
+            if(Gp200.Replica.Catalog.IsDrop(code)&&!target.HasDrop)throw new NotSupportedException("Native Drop Tune is unavailable on this device.");
+            if(code==0xe900001f&&Catalog.HasDrop!=target.HasDrop)adapted=adapted.WithPreNone(m,target.HasDrop?32:31);
             if(Catalog.IsPeqCode(code)&&target.EqModels!=7)
                 throw new InvalidDataException("Parametric EQ requires a confirmed seven-model EQ profile. No write sent.");
             if(Catalog.UniversalEq(code,6)){
@@ -43,17 +47,17 @@ internal sealed class LocalSceneFile
             }
             var fileSlot=Catalog.Find(m,code)?.StereoSlot;
             var device=target.Find(m,code);
-            if(DeviceSession.Current.Connected&&target.NeedsChorusDiscovery(m,code))
-                throw new InvalidDataException($"Read a preset with {device?.Name} on the GP-200 first to confirm Stereo In support. No write sent.");
+            if(DeviceSession.Current.Connected&&target.NeedsInputDiscovery(m,code))
+                throw new InvalidDataException($"Read a preset with {device?.Name} on the GP-200 first to confirm input support. No write sent.");
             if(fileSlot==device?.StereoSlot)continue;
             if(fileSlot.HasValue||device?.StereoSlot is not int index)
-                throw new InvalidDataException($"Stereo In is not confirmed for block {m+1}. Read a preset using this chorus on the GP-200 before importing.");
-            adapted=adapted.AddStereoInput(m,index);
+                throw new InvalidDataException($"The input selector is not confirmed for block {m+1}. Read a preset using this effect on the GP-200 before importing.");
+            adapted=adapted.AddStereoInput(m,index,device.SelectorStamp);
         }
         // Wrap validates the resulting masks, capacity and identities against
         // the connected device. The validated source file is never rewritten.
         return ScenePresetBundle.Wrap(adapted==source?bundle:
-            Mx42PresetBundle.Create(adapted.ApplySceneWords(doc,SceneLayout.LiveWords),adapted));
+            Mx42PresetBundle.Create(adapted.ApplySceneWords(doc,adapted.LiveWords),adapted));
     }
     internal void Export(PresetDocument document,string path)
     {

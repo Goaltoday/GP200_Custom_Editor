@@ -5,7 +5,7 @@ namespace Gp200.Replica;
 internal static class SceneFootswitch
 {
     internal static bool Supported=>CatalogRuntime.Current.IsMx42;
-    internal static int Template(int stock,int? sceneStatus)=>sceneStatus is >=0 and <=3 or 5?3:stock is >=0 and <=2?stock:-1;
+    internal static int Template(int stock,int? sceneStatus)=>sceneStatus is >=0 and <=3 or 5 or >=6 and <=9?3:stock is >=0 and <=2?stock:-1;
     internal static readonly string[] SceneActions=[..DeviceSettings.Actions,"Scene A","Scene B","Scene C","Scene D","Capture"];
 }
 public sealed partial class SettingsWindow
@@ -19,8 +19,8 @@ public sealed partial class SettingsWindow
     {
         state=await DeviceSettings.ReadAsync();footswitchSceneStatus=null;sceneFsTable=null;sceneFsError=null;
         // Probe the device directly, including with a clean Stock/default local
-        // profile. A validated SFU1 reply is the capability; no JSON is required.
-        try{if(!CatalogRuntime.Current.IsMx42)throw new NotSupportedException("Scenes require MX42.");sceneFsTable=await SceneFootswitchProtocol.ReadAsync();if(sceneFsTable.Status!=0)sceneFsError="SFU1 configuration is not ready. Read again.";}
+        // profile. A validated Scene FS reply is the capability; no JSON is required.
+        try{if(!CatalogRuntime.Current.IsMx42)throw new NotSupportedException("Scenes require MX42.");sceneFsTable=await SceneFootswitchProtocol.ReadAsync();if(sceneFsTable.Status!=0)sceneFsError="Scene FS configuration is not ready. Read again.";}
         catch(Exception e){sceneFsError=e.Message;}
         if(HasSceneFootswitchControl)
         {
@@ -55,7 +55,7 @@ public sealed partial class SettingsWindow
         {fs.Children.Add(new TextBlock{Text=SceneText("Unknown footswitch mode preserved. Read the device again before editing assignments.","Modo Footswitch desconocido conservado. Relee el equipo antes de editar asignaciones."),TextWrapping=TextWrapping.Wrap});return;}
         if(editingTemplate==3)
         {
-            fs.Children.Add(new TextBlock{Text=sceneFsTable?.Status==0?SceneText("SFU1 · Assignments read from GP-200. Changes use its global settings persistence. Capture: hold this switch while selecting a Scene.","SFU1 · Asignaciones leídas de GP-200. Se usa su persistencia de ajustes globales. Capture: mantén pulsado mientras eliges una escena."):SceneText("Scene assignments require firmware with SFU1 USB support. Use Read GP-200 after installing it. ","Las asignaciones requieren firmware con soporte USB SFU1. Pulsa Leer GP-200 después de instalarlo. ")+sceneFsError,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10),MaxWidth=700});
+            fs.Children.Add(new TextBlock{Text=sceneFsTable?.Status==0?SceneText("Scene FS · Assignments read from GP-200. Changes use its global settings persistence. Capture: hold this switch while selecting a Scene.","Scene FS · Asignaciones leídas de GP-200. Se usa su persistencia de ajustes globales. Capture: mantén pulsado mientras eliges una escena."):SceneText("Scene assignments require firmware with Scene FS USB support. Use Read GP-200 after installing it. ","Las asignaciones requieren firmware con soporte USB Scene FS. Pulsa Leer GP-200 después de instalarlo. ")+sceneFsError,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10),MaxWidth=700});
         }
         else
         {
@@ -67,6 +67,41 @@ public sealed partial class SettingsWindow
             };
         }
         var switches=new WrapPanel();fs.Children.Add(switches);
+        bool wide=sceneFsTable?.Actions.Length==22;
+        void AddScenePicker(StackPanel card,int index,string label,string tag)
+        {
+            var row=new DockPanel{Margin=new Thickness(0,2,0,2)};
+            row.Children.Add(new TextBlock{Text=label,Width=40,VerticalAlignment=VerticalAlignment.Center});
+            var options=SceneFootswitch.SceneActions.Select((text,id)=>(id,text:UiText.T(text))).ToList();
+            if(wide)
+            {
+                if(index>=16)options.RemoveAll(x=>x.id==31);
+                for(int j=0;j<4;j++)options.Add((47+j,$"Scene {(char)('E'+j)}"));
+                options.Add((35,"BASE"));
+                for(int j=0;j<11;j++)options.Add((36+j,$"{j+1:00} "+SceneText("Block","Bloque")));
+                options.Add((63,SceneText("Inherit","Heredar")));
+            }
+            int value=sceneFsTable?.Status==0?sceneFsTable.Actions[index]:-1;
+            var combo=new ComboBox{Tag=tag,ItemsSource=options.Select(x=>x.text).ToArray(),SelectedIndex=options.FindIndex(x=>x.id==value),IsEnabled=value>=0};
+            combo.SelectionChanged+=async(_,_)=>
+            {
+                int choice=combo.SelectedIndex;
+                if(choice<0||sceneFsTable==null||options[choice].id==value)return;
+                await Work(async()=>{sceneFsTable=await SceneFootswitchProtocol.SetAsync(sceneFsTable,index,options[choice].id);Render();return SceneText("Assignment verified.","Asignación comprobada.");});
+            };
+            row.Children.Add(combo);card.Children.Add(row);
+        }
+        if(editingTemplate==3&&wide)
+        {
+            var extra=new WrapPanel();
+            string[] names=["FS1 + FS5","FS5 + FS6","FS6 + FS7","FS7 + FS8","EXT 1","EXT 2"];
+            for(int j=0;j<6;j++){
+                var card=new StackPanel{Width=162,Margin=new Thickness(0,0,8,8)};
+                card.Children.Add(new TextBlock{Text=names[j]});
+                AddScenePicker(card,16+j,"TAP",$"scene-extra-{j}");extra.Children.Add(card);
+            }
+            fs.Children.Add(extra);
+        }
         for(int i=0;i<8;i++)
         {
             int slot=i*2;var card=new StackPanel{Width=162,Margin=new Thickness(0,0,8,10)};
@@ -75,17 +110,8 @@ public sealed partial class SettingsWindow
             {
                 foreach(string action in new[]{"TAP","HOLD"})
                 {
-                    var row=new DockPanel{Margin=new Thickness(0,2,0,2)};row.Children.Add(new TextBlock{Text=action,Width=40,VerticalAlignment=VerticalAlignment.Center});
-                    int index=slot+(action=="HOLD"?1:0);bool ready=sceneFsTable?.Status==0;
-                    var actionLabels=SceneFootswitch.SceneActions.Select(UiText.T).ToList();int value=ready?sceneFsTable!.Actions[index]:-1;
-                    if(value>=actionLabels.Count){actionLabels.Add($"Unknown · {value}");value=actionLabels.Count-1;}
-                    var combo=new ComboBox{Tag=$"scene-assignment-{i}-{action}",ItemsSource=actionLabels,SelectedIndex=value,IsEnabled=ready};
-                    combo.SelectionChanged+=async(_,_)=>
-                    {
-                        int selected=combo.SelectedIndex;if(selected<0||selected>=SceneFootswitch.SceneActions.Length||sceneFsTable==null||sceneFsTable.Actions[index]==selected)return;
-                        await Work(async()=>{sceneFsTable=await SceneFootswitchProtocol.SetAsync(sceneFsTable,index,selected);Render();return SceneText("Assignment applied and read back. Global persistence follows the GP-200 settings service.","Asignación aplicada y releída. La persistencia global sigue el servicio de ajustes de GP-200.");});
-                    };
-                    row.Children.Add(combo);card.Children.Add(row);
+                    AddScenePicker(card,slot+(action=="HOLD"?1:0),action,$"scene-assignment-{i}-{action}");
+
                 }
             }
             else

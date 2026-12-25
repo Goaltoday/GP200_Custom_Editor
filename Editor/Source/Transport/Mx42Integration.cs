@@ -17,7 +17,18 @@ internal static class Mx42Integration
         {
             var r=await Request(0,0);var p=r.Payload;
             if(r.Status!=0||p.Length!=MxeCapabilitiesLayout.Size||U(p,MxeCapabilitiesLayout.Version)!=MxeLayout.Version||U(p,MxeCapabilitiesLayout.NamSlots)!=32||U(p,MxeCapabilitiesLayout.Footswitches)!=8||U(p,MxeCapabilitiesLayout.SceneBytes)!=SceneLayout.Size||U(p,MxeCapabilitiesLayout.Chunk) is not (128 or 1024)||U(p,MxeCapabilitiesLayout.Families)!=12||U(p,MxeCapabilitiesLayout.LayoutId)!=MxeCapabilitiesLayout.ExpectedLayoutId)return false;
-            DeviceSession.Current.Capabilities=U(p,MxeCapabilitiesLayout.Flags);MaxChunk=(int)U(p,MxeCapabilitiesLayout.Chunk);return true;
+            DeviceSession.Current.Capabilities=U(p,MxeCapabilitiesLayout.Flags);MaxChunk=(int)U(p,MxeCapabilitiesLayout.Chunk);
+            if(Supports(Mx42Capability.SceneSnapshot))
+            {
+                try
+                {
+                    var probe=await Request(7,7);
+                    DeviceSession.Current.EightScenes=Mx42SceneUsb.IsUniversal(probe);
+                }
+                catch(Exception e) when(e is IOException or TimeoutException){ /* Legacy devices may ignore discovery. */ }
+            }
+            CatalogRuntime.Current.SetDrop(DeviceSession.Current.EightScenes);
+            return true;
         }
         catch(IOException){return false;}
     }
@@ -32,11 +43,11 @@ internal static class Mx42Integration
         void Put(int at,uint x)=>BinaryPrimitives.WriteUInt32LittleEndian(value.AsSpan(at),x);
         Put(MxeLayout.MagicAt,Magic);Put(MxeLayout.Nonce,nonce);BinaryPrimitives.WriteUInt16LittleEndian(value.AsSpan(MxeLayout.VersionAt),MxeLayout.Version);Put(MxeLayout.Revision,revision);Put(MxeLayout.Arg0,arg0);Put(MxeLayout.Arg1,arg1);Put(MxeLayout.Length,(uint)payload.Length);payload.CopyTo(value,MxeLayout.Header);
         bool Matches(WireRecord r)=>r.Type==MxeLayout.RecordType&&r.Value.Length>=MxeLayout.Header&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value)==MxeLayout.Marker&&r.Value[MxeLayout.Service]==service&&r.Value[MxeLayout.Operation]==op&&U(r.Value,MxeLayout.MagicAt)==Magic&&U(r.Value,MxeLayout.Nonce)==nonce;
-        // NAM and drum bank commits include erase/program/readback of multiple sectors.
+        // NAM, FX Lab and drum bank commits include erase/program/readback of multiple sectors.
         // Allow its one reply to complete; never retry a timed-out commit.
-        int timeout=(service,op) is (DrumLive.Service,6) or (5,3)?15000:service==0?500:3000;
+        int timeout=(service,op) is (DrumLive.Service,6) or (5,3) or (6,6)?15000:service==0||service==7&&op==7||service==6&&op==9?500:3000;
         var kind=DeviceOperations.Integration(service,op);
-        string? audit=kind==DeviceOperationKind.Query?null:await EditorAuditLog.PrepareAsync("integration",new{service,op,kind=kind.ToString(),revision,arg0,arg1,payload,nonce,state="prepared"});
+        string? audit=kind==DeviceOperationKind.Query?null:await EditorAuditLog.PrepareAsync("integration",new{service,op,kind=kind.ToString(),revision,arg0,arg1,payload=service==6?null:payload,length=payload.Length,nonce,state="prepared"});
         DeviceResponse response;
         try{response=await DeviceSession.Current.Exchange(0x11,[new(MxeLayout.RecordType,value)],rs=>rs.Any(Matches),timeout);}
         catch(Exception error){if(audit!=null)await EditorAuditLog.CompleteAsync(audit,new{service,op,kind=kind.ToString(),state="failed-or-uncertain",error=error.Message});throw;}
@@ -53,6 +64,7 @@ internal static class Mx42Integration
         do
         {
             var ready=await Request(2,0);
+            if(ready.Status==8&&Mx42SceneUsb.Universal)ready=await Request(7,0);
             if(ready.Status==0)return;
             if(ready.Status is not (1 or 3))throw new IOException("MX42 readiness rejected (status "+ready.Status+"). No write was repeated.");
             await Task.Delay(5);
@@ -63,6 +75,7 @@ internal static class Mx42Integration
     {
         Mx42NamLimit.Validate(document);
         if(!Supports(Mx42Capability.PresetAdmission))throw new NotSupportedException("Firmware has no reviewed full-preset resource admission service.");
+        await CatalogRuntime.Current.CheckFx(document);
         byte[] ids=new byte[44];for(int slot=0;slot<11;slot++)BinaryPrimitives.WriteUInt32LittleEndian(ids.AsSpan(slot*4),document.GetEffect(slot).Code);
         var reply=await Request(4,0,payload:ids);
         if(reply.Status!=0||reply.Payload.Length!=0)throw new IOException("The target preset does not fit the firmware resource plan, or its identity is invalid. No persistent preset write was sent.");

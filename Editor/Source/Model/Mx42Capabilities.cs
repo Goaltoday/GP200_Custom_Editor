@@ -10,6 +10,8 @@ internal enum Mx42Capability : uint
 }
 internal static class SceneLayout
 {
+    internal const int WideSize=6800;
+    internal const uint WideMagic=0x3253424d;
     internal const uint Magic=0x3153424d;
     internal const int Version=1,Size=4144,Revision=36,Header=64,Identity=66,IdentityBytes=94,Ownership=138;
     internal const int MagicAt=0,VersionAt=4,SizeAt=8,Generation=12,Slot=16,Mode=20,Presence=24,Active=28,HasBase=32;
@@ -17,7 +19,7 @@ internal static class SceneLayout
     internal const int FirstScene=160,SceneBytes=664,BaseWords=2816,LiveWords=3480;
     internal const int WordsPerBlock=15,BlockCount=11,BlockWordBytes=60,BypassInState=660,LiveBypass=4140,SceneCount=4;
     internal const int AllScenesBytes=SceneCount*SceneBytes,Sc10Capacity=380,ChainMask=0x6000;
-    internal static int SceneAt(int scene)=>scene is >=0 and <SceneCount?FirstScene+scene*SceneBytes:throw new ArgumentOutOfRangeException(nameof(scene));
+    internal static int SceneAt(int scene)=>scene is >=0 and <8?FirstScene+scene*SceneBytes:throw new ArgumentOutOfRangeException(nameof(scene));
     internal static readonly int[] StoredStates=[SceneAt(0),SceneAt(1),SceneAt(2),SceneAt(3),BaseWords];
     internal static readonly int[] AllStates=[..StoredStates,LiveWords];
 }

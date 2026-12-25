@@ -42,12 +42,20 @@ public sealed record ParameterInfo(int Slot,string Name,string Kind,string Unit,
 public sealed record AlgorithmInfo(string Module,uint Code,string Name,IReadOnlyList<ParameterInfo> Parameters,uint? CabinetCode)
 {
     public string ResourceName {get;init;}=Name;
-    internal bool IsPeq=>FamilyId==6&&Ordinal==6&&!IsNone;
-    internal ParameterInfo? Assignment(int ordinal)=>IsPeq?Parameters.ElementAtOrDefault(ordinal):Parameters.FirstOrDefault(p=>p.Slot==ordinal);
-    internal int AssignmentIndex(ParameterInfo parameter)=>IsPeq?Parameters.TakeWhile(p=>p.Slot!=parameter.Slot).Count():parameter.Slot;
+    public bool IsFxLab=>Code>>24==0xeb&&ResourceName=="FX Lab";
+    internal bool IsPeq=>FamilyId==6&&Ordinal==6&&!IsNone&&Code>>24!=0xeb;
+    internal ParameterInfo? Assignment(int ordinal)=>Parameters.FirstOrDefault(p=>p.Slot==ordinal);
+    internal int AssignmentIndex(ParameterInfo parameter)=>parameter.Slot;
     public int PhysicalSlot {get;init;}=-1;
     public int FamilyId {get;init;}=-1;
     internal int? StereoSlot {get;init;}
+    internal uint SelectorStamp {get;init;}
+    internal void ValidateDelay(Effect effect)
+    {
+        if(FamilyId==8&&StereoSlot is int n&&(effect.Parameters[n] is not (0 or 1)||
+            BitConverter.SingleToUInt32Bits(effect.Parameters[n+1])!=SelectorStamp))
+            throw new InvalidDataException($"Invalid delay Input or marker in block {effect.Module+1}.");
+    }
     public int Ordinal {get;init;}=-1;
     public bool IsNone {get;init;}
     public bool ParametersKnown {get;init;}=true;

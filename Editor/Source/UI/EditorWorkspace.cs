@@ -148,6 +148,7 @@ public sealed partial class EditorWindow
             {
                 var answer=UiDialogs.Show(this,UiText.T($"Guardar los cambios de {BankService.Position(previous.Document.Index)} antes de cambiar de preset?\nSí: guardar · No: descartar · Cancelar: permanecer."),UiText.T("Cambios sin guardar"),MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
                 if(answer==MessageBoxResult.Cancel){current=previous;RefreshLibrary();return;}
+                if(answer==MessageBoxResult.Yes&&!ConfirmFxReplacement(previous)){current=previous;RefreshLibrary();return;}
                 if(answer==MessageBoxResult.Yes){var saved=await service.SaveActiveAsync(previous.Document.Index,previous.DeviceSlot,previous.LoopDraft);previous.ConfirmSceneStore();previous.Original=saved.ToBytes();}
             }
             var actual=await service.SelectAsync(requestedSlot);
@@ -176,6 +177,8 @@ public sealed partial class EditorWindow
         {
             var bundles=dialog.FileNames.Select(p=>Path.GetExtension(p).Equals(".gpscene",StringComparison.OrdinalIgnoreCase)?ScenePresetBundle.Load(p):null).ToArray();
             var docs=dialog.FileNames.Select((p,i)=>new PresetDocument(bundles[i]?.Preset??File.ReadAllBytes(p))).ToArray();
+            if(CatalogRuntime.Current.IsMx42)
+                for(int i=0;i<docs.Length;i++)if(bundles[i]==null)CatalogRuntime.Current.PrepareDelayInputs(docs[i]);
             if(destination+docs.Length>256)throw new InvalidOperationException(UiText.T("Los presets no caben desde el destino seleccionado."));
             if(UiDialogs.Show(this,UiText.T($"Importar {docs.Length} preset(s) desde {BankService.Position(destination)}? Se reemplazarán esas posiciones. Se conservará copia previa."),UiText.T("Importar presets"),MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
             liveBusy=true;IsEnabled=false;var service=new BankService();
@@ -216,7 +219,9 @@ public sealed partial class EditorWindow
         algorithmHost.Children.Clear();AddMx42FamilySelector(doc);
         var filter=new TextBox{Text=algorithmFilter,Margin=new Thickness(0,10,0,8),ToolTip=UiText.T("Buscar algoritmo")};algorithmHost.Children.Add(filter);
         foreach(UIElement header in algorithmHost.Children)DockPanel.SetDock(header,Dock.Top);
-        var list=new ListBox{Tag=$"algorithm-list-{selectedModule}",SelectedValuePath=nameof(AlgorithmInfo.Code),DisplayMemberPath="Name",Background=PanelBrush,Foreground=TextBrush,BorderThickness=new Thickness(0),MaxHeight=490,VerticalAlignment=VerticalAlignment.Top,FontSize=12};
+        var list=new ListBox{Tag=$"algorithm-list-{selectedModule}",SelectedValuePath=nameof(AlgorithmInfo.Code),ItemTemplate=(DataTemplate)FindResource("AlgorithmChoice"),Background=PanelBrush,Foreground=TextBrush,BorderThickness=new Thickness(0),MaxHeight=490,VerticalAlignment=VerticalAlignment.Top,FontSize=12};
+        TextSearch.SetTextPath(list,nameof(AlgorithmInfo.Name));
+        ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
         void Fill(){list.ItemsSource=InspectorAlgorithms(doc).Where(a=>a.Name.Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).ToList();list.SelectedValue=doc.GetEffect(selectedModule).Code;}
         int inspectorModule=selectedModule;Fill();filter.TextChanged+=(_,_)=>{algorithmFilter=filter.Text;Fill();};list.SelectionChanged+=(_,_)=>{if(ReferenceEquals(list.Parent,algorithmHost)&&selectedModule==inspectorModule&&list.SelectedItem is AlgorithmInfo choice&&current!=null){var editable=current==liveEntry&&desiredLive!=null?desiredLive:current.Document;if(choice.Code!=editable.GetEffect(inspectorModule).Code)Guard(()=>Edit(d=>d.SetAlgorithm(inspectorModule,choice)));}};algorithmHost.Children.Add(list);
         bool sameChoices=previousList!=null&&previousList.Items.Cast<AlgorithmInfo>().Select(a=>a.Code).SequenceEqual(list.Items.Cast<AlgorithmInfo>().Select(a=>a.Code));

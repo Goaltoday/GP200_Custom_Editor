@@ -16,7 +16,7 @@ internal static class Mx42Policy
     sealed class ActiveScope:IDisposable
     {readonly int? prior=activeIndex.Value;internal ActiveScope(int index){activeIndex.Value=index;}public void Dispose()=>activeIndex.Value=prior;}
     internal static void ObserveSnapshot(IReadOnlyList<WireRecord> records)
-    {if(records.Where(r=>r.Type==20&&r.Value.Length==68).Any(r=>BinaryPrimitives.ReadUInt32LittleEndian(r.Value.AsSpan(4))>>24 is >=0xe5 and <=0xea))UniversalObserved=true;}
+    {if(records.Where(r=>r.Type==20&&r.Value.Length==68).Any(r=>BinaryPrimitives.ReadUInt32LittleEndian(r.Value.AsSpan(4))>>24 is >=0xe5 and <=0xeb))UniversalObserved=true;}
     internal const string Limitation="This MX42 operation has no verified lossless USB path. No command was sent. See PROTOCOL_GAPS.md.";
     internal static void RequireTransition(PresetDocument before,PresetDocument after)
     {
@@ -54,6 +54,7 @@ internal static class Mx42Policy
             for(int slot=0;slot<11;slot++)
             {
                 var effect=document.GetEffect(slot);var algorithm=catalog.Find(slot,effect.Code)??throw new NotSupportedException("Unknown replacement algorithm.");
+                algorithm.ValidateDelay(effect);
                 if(algorithm.Parameters.Any(p=>!float.IsFinite(effect.Parameters[p.Slot])))throw new InvalidDataException("Non-finite replacement DSP parameter.");
             }
             return;
@@ -84,7 +85,9 @@ internal static class Mx42Policy
             if(r.Type==5&&v.Length==12&&v[0]<11&&v[1]<(v[0]==10?13:15)&&(!(v[0]==10&&v[1]==12)||Mx42Integration.Supports(Mx42Capability.SlotElevenParameter12))&&U(2)==0)
             {
                 var code=BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(4));var id=catalog.Identity(v[0],code);float value=BinaryPrimitives.ReadSingleLittleEndian(v.AsSpan(8));
-                if(float.IsFinite(value)&&(catalog.Find(v[0],code)?.Parameters.Any(p=>p.Slot==v[1])==true||id is {Known:true,IsNone:true}&&v[1]==0&&value>=0&&value<=11&&value==MathF.Truncate(value)))continue;
+                var algorithm=catalog.Find(v[0],code);
+                if(algorithm?.StereoSlot==v[1]&&value is not (0 or 1))throw new InvalidDataException("Input requires 0 or 1.");
+                if(float.IsFinite(value)&&(algorithm?.Parameters.Any(p=>p.Slot==v[1])==true||id is {Known:true,IsNone:true}&&v[1]==0&&value>=0&&value<=11&&value==MathF.Truncate(value)))continue;
             }
             if(r.Type==6&&v.Length==4&&U(0)<=6&&(U(0)!=5||ChainRouting.ValidMode(U(2))))continue;
             if(r.Type is 7 or 9&&v.Length==20&&U(0)==activeIndex.Value)continue;

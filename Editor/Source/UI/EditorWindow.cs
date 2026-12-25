@@ -164,7 +164,7 @@ public sealed partial class EditorWindow:Window
             return;
         }
         byte[] data=File.ReadAllBytes(path);var preset=new PresetDocument(data);
-        entries.Add(new(){Path=path,Original=data,Document=preset,PresetCatalog=Catalog.LocalChorusCatalog(preset)});
+        entries.Add(new(){Path=path,Original=data,Document=preset,PresetCatalog=Catalog.LocalInputCatalog(preset)});
     }
     void OpenSnapshot(PresetDocument document)
     {
@@ -181,6 +181,26 @@ public sealed partial class EditorWindow:Window
         devicePanelOpen=true;try{var window=create();if(window is SettingsWindow settings){settings.PatchSettingsRequested+=()=>patchRequested=true;}if(window is SnapToneImportWindow snap)snap.CatalogRead+=catalog.UpdateSnapToneNames;window.Owner=this;window.ShowDialog();}finally{devicePanelOpen=false;}Render();
         if(patchRequested)_=OpenPatchAfterSettings();else if(autoConnect)_=TryAutoConnect();
     }
+    internal static string MissingFx(LibraryEntry entry,Catalog catalog)
+    {
+        if(entry.DeviceSlot==null||!catalog.IsMx42)return "";
+        var stored=new PresetDocument(entry.Original);
+        var missing=Enumerable.Range(0,11).Where(i=>
+        {
+            uint code=stored.GetEffect(i).Code;
+            return code>>24==0xeb&&code!=entry.Document.GetEffect(i).Code&&catalog.Fx.ByCode(code)==null;
+        });
+        return string.Join(", ",missing.Select(i=>(i+1).ToString("00")));
+    }
+    bool ConfirmFxReplacement(LibraryEntry entry)
+    {
+        string slots=MissingFx(entry,CatalogRuntime.Current);
+        if(slots.Length==0)return true;
+        string message=UiText.Language=="es"?
+            $"Falta el efecto FX Lab guardado en el bloque {slots}. Guardar ahora sustituirá su referencia por el contenido actual y puede perder las escenas anteriores. ¿Continuar?":
+            $"The saved FX Lab effect is unavailable in block {slots}. Saving now replaces its reference with the current block and may discard previous Scenes. Continue?";
+        return MessageBox.Show(this,message,"FX Lab",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
+    }
     async Task SaveDevice(int? destination=null)
     {
         var entry=current;
@@ -190,6 +210,7 @@ public sealed partial class EditorWindow:Window
         try
         {
             int target=destination??entry.Document.Index;
+            if(target==entry.DeviceSlot&&!ConfirmFxReplacement(entry))return;
             bool nativeStore=catalog.IsMx42&&target==entry.DeviceSlot&&entry.LoopDraft==null;
             var service=new BankService();var saved=await service.SaveActiveAsync(target,entry.DeviceSlot,entry.LoopDraft);
             if(target==entry.Document.Index)
@@ -288,6 +309,8 @@ public sealed partial class EditorWindow:Window
         if(current==null)return;renderQueued=false;
         int tab=tabs.SelectedIndex;var doc=current.Document;title.Text=doc.Name+(current.Dirty?"  •":"");
         subtitle.Text=UiText.T($"{(current==liveEntry&&live!=null?UiText.T("EN VIVO · "):"LOCAL · ")}{doc.Index/4+1:00}-{(char)('A'+doc.Index%4)}    ·    {doc.Tempo} BPM    ·    {Path.GetFileName(current.Path)}");
+        if(current==liveEntry&&live!=null&&MissingFx(current,catalog) is {Length:>0} slots)
+            subtitle.Text+=UiText.Language=="es"?$"  ·  Falta FX Lab en {slots}":$"  ·  Missing FX Lab in {slots}";
         chain.Children.Clear();
         double available=details.ActualWidth>0?details.ActualWidth:Width-410;
         double blockWidth=Math.Max(66,(available-12*22-20)/11);
@@ -401,8 +424,20 @@ public sealed partial class EditorWindow:Window
     UIElement EffectPanel()
     {
         var effect=current!.Document.GetEffect(selectedModule);var algorithm=catalog.Find(selectedModule,effect.Code);
-        var p=new StackPanel();p.Children.Add(Text($"{EffectLabel(current.Document,selectedModule)} / {algorithm?.Name??UiText.T("Algoritmo desconocido")}",21,FontWeights.SemiBold));
-        if(catalog.IsMx42&&algorithm?.ParametersKnown!=true)p.Children.Add(Text("Custom: import matching parameter metadata in Settings > Device profile.",12,FontWeights.Normal,Muted));
+        var p=new StackPanel();
+        var heading=Text($"{EffectLabel(current.Document,selectedModule)} / {algorithm?.Name??UiText.T("Algoritmo desconocido")}",21,FontWeights.SemiBold);
+        if(algorithm?.IsFxLab==true)
+        {
+            var titleRow=new DockPanel();
+            var badge=Text("FX LAB",10,FontWeights.SemiBold,Accent);
+            badge.VerticalAlignment=VerticalAlignment.Center;badge.Margin=new Thickness(8,0,0,0);
+            DockPanel.SetDock(badge,Dock.Right);titleRow.Children.Add(badge);
+            heading.TextWrapping=TextWrapping.Wrap;titleRow.Children.Add(heading);p.Children.Add(titleRow);
+        }
+        else p.Children.Add(heading);
+        if(catalog.IsMx42&&algorithm?.ParametersKnown!=true)p.Children.Add(Text(effect.Code>>24==0xeb?
+            (UiText.Language=="es"?"FX Lab · Conecta la pedalera con la misma versión del efecto instalada para editarlo.":"FX Lab · Connect the pedal with the matching effect installed to edit this block."):
+            "Custom: import matching parameter metadata in Settings > Device profile.",12,FontWeights.Normal,Muted));
         if(algorithm?.IsNone==true)
         {
             var empty=ChainVisual(current.Document,selectedModule,120);empty.Margin=new Thickness(0,18,0,18);p.Children.Add(empty);
@@ -416,7 +451,7 @@ public sealed partial class EditorWindow:Window
         var inputs=new TextBox[15];var visible=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
         visible.SizeChanged+=(_,e)=>visible.Columns=e.NewSize.Width<240?1:e.NewSize.Width<360?2:3;
         // Render in display order while indexing values and edits by physical word.
-        foreach(int i in algorithm is {FamilyId:11,Parameters.Count:5} or {IsPeq:true}
+        foreach(int i in algorithm is {FamilyId:11,Parameters.Count:5} or {IsPeq:true} or {FamilyId:8,Ordinal:8,IsNone:false}
             ? algorithm.Parameters.Select(p=>p.Slot).Union(Enumerable.Range(0,15))
             : Enumerable.Range(0,15))
         {
@@ -447,6 +482,14 @@ public sealed partial class EditorWindow:Window
             {
                 var menu=new ComboBox{ItemsSource=parameter.Menus,DisplayMemberPath="Name",SelectedItem=parameter.Menus.FirstOrDefault(m=>m.Value==effect.Parameters[slot]),Margin=new Thickness(0,4,0,8)};
                 menu.SelectionChanged+=(_,_)=>{if(menu.SelectedItem is ParameterMenu choice)Guard(()=>Edit(d=>d.SetParameter(module,slot,choice.Value,catalog)));};card.Children.Add(menu);
+                if(algorithm is {FamilyId:8}&&algorithm.StereoSlot==slot)
+                {
+                    menu.ToolTip=UiText.Language=="es"?
+                        "L usa la entrada izquierda. L+R usa la media de ambas entradas para generar las repeticiones.":
+                        "L uses the left input. L+R averages both inputs to feed the repeats.";
+                    visible.Children.Add(card);
+                    continue;
+                }
             }
             else
             {

@@ -1,7 +1,6 @@
 {
   "schema": "gp200-mx42-catalog/v1",
-  "sourceBinSha256": "533e11db06afd16950a57df710e85537626551fca84040c7db09d3c58e8514e8",
-  "provenance": "Native package metadata from pinned MX42; UI units/menus/resources matched by native identity/name against Save Workflow XML. CAB ordinals from bundled native IR catalog, not a device query.",
+  "provenance": "GP-200 editor catalog with display units, menus and resource names matched to the editor XML. Resolve CAB ordinals from the device when connected.",
   "counts": [
     31,
     6,
@@ -30,7 +29,6 @@
     10,
     11
   ],
-  "namRecordsFileOffset": 1822953,
   "algorithms": [
     {
       "family": 0,

@@ -5,9 +5,9 @@ using System.Windows.Media;
 namespace Gp200.Replica;
 public sealed partial class EditorWindow
 {
-    readonly TextBlock connectionBadge=new(){FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(20,0,0,0)};
+    readonly TextBlock connectionBadge=new(){FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(14,0,0,0)};
     readonly StackPanel patchOverview=new();
-    Button? nativeNamButton;
+    Button? nativeNamButton,fxLabButton;
     Action<double>? applyInterfaceScale;
     static Border Card(UIElement child,int padding=12)=>new(){Child=child,Padding=new Thickness(padding),Background=PanelBrush,BorderBrush=Brush("#2C3744"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(9)};
     Grid BuildModernShell()
@@ -20,11 +20,33 @@ public sealed partial class EditorWindow
         tools.Children.Add(Button("Load IR",()=>OpenDevicePanel(()=>new IrImportWindow(()=>DeviceMidi.ReadCatalogAsync(0x1009),async record=>{var response=await DeviceMidi.SendIrAsync(record);if(response.CleanupErrors.Count!=0)throw new IOException(UiText.T("El driver MIDI no se liberó correctamente."));}))));
         tools.Children.Add(Button("Load SnapTone",()=>OpenDevicePanel(()=>new SnapToneImportWindow())));
         nativeNamButton=Button("Load NAM",()=>{OpenDevicePanel(()=>new Mx42NamWindow());});nativeNamButton.Content="Load NAM";nativeNamButton.Visibility=catalog.IsMx42?Visibility.Visible:Visibility.Collapsed;tools.Children.Add(nativeNamButton);
+        fxLabButton=Button("Load FX Lab",()=>OpenDevicePanel(()=>new FxLabWindow()));
+        fxLabButton.Visibility=nativeNamButton.Visibility;
+        tools.Children.Add(fxLabButton);
         tools.Children.Add(Button("Settings",()=>OpenDevicePanel(()=>new SettingsWindow())));
+        foreach(Button action in tools.Children)action.Padding=new Thickness(11,9,11,9);
         Grid.SetColumn(tools,2);header.Children.Add(tools);header.Children.Add(brand);
         sceneToolbar.Toggle.Style=(Style)FindResource("ChainToggle");sceneToolbar.Toggle.FontSize=12;
         sceneToolbar.Execute=ExecuteToolbarScene;sceneToolbar.Failed=e=>{status.Text=e.Message;UiDialogs.Show(this,e.Message,"Scenes");};
-        SetupChainControls();var featureSwitches=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};featureSwitches.Children.Add(sceneToolbar);featureSwitches.Children.Add(enableChain);Grid.SetColumn(featureSwitches,1);header.Children.Add(featureSwitches);sceneToolbar.Session(catalog.IsMx42,false,null);
+        SetupChainControls();var featureSwitches=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(24,0,8,0)};featureSwitches.Children.Add(sceneToolbar);featureSwitches.Children.Add(enableChain);Grid.SetColumn(featureSwitches,1);header.Children.Add(featureSwitches);sceneToolbar.Session(catalog.IsMx42,false,null);
+        header.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        header.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        void FitHeader()
+        {
+            if(header.ActualWidth<=0)return;
+            int padding=header.ActualWidth<1290?6:11;
+            foreach(Button action in tools.Children)
+                if(action.Padding.Left!=padding)action.Padding=new Thickness(padding,9,padding,9);
+            bool narrow=header.ActualWidth<brand.DesiredSize.Width+tools.DesiredSize.Width+Math.Max(420,featureSwitches.DesiredSize.Width+16);
+            Grid.SetRow(tools,narrow?1:0);
+            Grid.SetColumn(tools,narrow?0:2);
+            Grid.SetColumnSpan(tools,narrow?3:1);
+            tools.Margin=new Thickness(0,narrow?8:0,0,0);
+        }
+        header.SizeChanged+=(_,_)=>FitHeader();
+        featureSwitches.SizeChanged+=(_,_)=>FitHeader();
+        tools.SizeChanged+=(_,_)=>FitHeader();
+        brand.SizeChanged+=(_,_)=>FitHeader();
         var top=Card(header,14);top.Margin=new Thickness(0,0,0,12);root.Children.Add(top);
         var body=new Grid();body.ColumnDefinitions.Add(new(){Width=new GridLength(4,GridUnitType.Star)});body.ColumnDefinitions.Add(new(){Width=new GridLength(12)});body.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star),MinWidth=302});
         details.RowDefinitions.Add(new());details.RowDefinitions.Add(new(){Height=GridLength.Auto});
@@ -42,7 +64,7 @@ public sealed partial class EditorWindow
         var sidebar=Card(BuildWorkspaceSidebar(),0);Grid.SetColumn(sidebar,2);body.Children.Add(sidebar);Grid.SetRow(body,1);root.Children.Add(body);
         status.Foreground=Muted;status.FontSize=11;status.Margin=new Thickness(4,10,0,0);status.Text=UiText.T("Abre tus presets para explorar bloques, parámetros y asignaciones.");Grid.SetRow(status,2);root.Children.Add(status);UpdateModernConnection();return root;
     }
-    void UpdateModernConnection(){connectionBadge.Text=(live!=null?"●  GP-200 USB":"○  GP-200 USB")+" · "+(catalog.IsMx42?"Custom":"Stock")+(catalog.IsMx42&&live!=null?" · live":"");connectionBadge.Foreground=live!=null?Accent:Muted;connectionBadge.ToolTip=catalog.ProfileStatus;if(nativeNamButton!=null){nativeNamButton.Content="Load NAM";nativeNamButton.Visibility=catalog.IsMx42?Visibility.Visible:Visibility.Collapsed;}UpdateChainInteraction();}
+    void UpdateModernConnection(){connectionBadge.Text=(live!=null?"●  GP-200 USB":"○  GP-200 USB")+" · "+(catalog.IsMx42?"Custom":"Stock")+(catalog.IsMx42&&live!=null?" · live":"");connectionBadge.Foreground=live!=null?Accent:Muted;connectionBadge.ToolTip=catalog.ProfileStatus;if(nativeNamButton!=null){nativeNamButton.Content="Load NAM";nativeNamButton.Visibility=catalog.IsMx42?Visibility.Visible:Visibility.Collapsed;if(fxLabButton!=null)fxLabButton.Visibility=nativeNamButton.Visibility;}UpdateChainInteraction();}
     void ResizeChain(double width)
     {
         foreach(var ribbon in chain.Children.OfType<ParallelChainRibbon>())ribbon.Resize(width);
@@ -109,6 +131,18 @@ public sealed partial class EditorWindow
 <Style TargetType="TextBox"><Setter Property="Foreground" Value="#EAF0F7"/><Setter Property="Background" Value="#111923"/><Setter Property="CaretBrush" Value="#31D8CA"/><Setter Property="SelectionBrush" Value="#2C666B"/><Setter Property="BorderBrush" Value="#354252"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="8,6"/><Setter Property="FontSize" Value="12"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}"><ScrollViewer x:Name="PART_ContentHost"/></Border><ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#31D8CA"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType="ComboBox"><Setter Property="Foreground" Value="#EAF0F7"/><Setter Property="Background" Value="#202D3B"/><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="7,5"/><Setter Property="MinHeight" Value="29"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox"><Grid><ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"><ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="#202D3B" BorderBrush="#354252" BorderThickness="1" CornerRadius="5"/></ControlTemplate></ToggleButton.Template></ToggleButton><Grid IsHitTestVisible="False" Margin="7,4"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/></Grid.ColumnDefinitions><ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}" VerticalAlignment="Center"/><TextBlock Grid.Column="1" Text="⌄" Foreground="#A2B6C7"/></Grid><Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False"><Border Background="#1C2733" BorderBrush="#405568" BorderThickness="1" CornerRadius="5" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="320"><ScrollViewer><ItemsPresenter/></ScrollViewer></Border></Popup></Grid><ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType="ComboBoxItem"><Setter Property="Foreground" Value="#EAF0F7"/><Setter Property="Padding" Value="8,5"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem"><Border x:Name="b" Background="Transparent" CornerRadius="3" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="#28575D"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="Background" Value="#28575D"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<DataTemplate x:Key="AlgorithmChoice">
+  <DockPanel ToolTip="{Binding Name}">
+    <TextBlock x:Name="origin" DockPanel.Dock="Right" Text="FX LAB" Visibility="Collapsed"
+               Margin="8,0,0,0" VerticalAlignment="Center" FontSize="10" FontWeight="SemiBold" Foreground="#70E0BA"/>
+    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+  </DockPanel>
+  <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding IsFxLab}" Value="True">
+      <Setter TargetName="origin" Property="Visibility" Value="Visible"/>
+    </DataTrigger>
+  </DataTemplate.Triggers>
+</DataTemplate>
 <Style TargetType="ListBoxItem"><Setter Property="Foreground" Value="#D5E0ED"/><Setter Property="Padding" Value="7,5"/><Setter Property="Margin" Value="0,1"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="b" Background="Transparent" CornerRadius="4" BorderThickness="1" BorderBrush="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#283947"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="Background" Value="#195759"/><Setter TargetName="b" Property="BorderBrush" Value="#30BDB5"/><Setter Property="Foreground" Value="#F1FFFF"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key="ChainToggle" TargetType="CheckBox"><Setter Property="Foreground" Value="#B7C8D8"/><Setter Property="FontSize" Value="10"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox"><StackPanel Orientation="Horizontal"><Border x:Name="b" Width="28" Height="15" CornerRadius="7" Background="#39434F"><Ellipse x:Name="dot" Width="9" Height="9" Margin="3" HorizontalAlignment="Left" Fill="#B8C4D0"/></Border><ContentPresenter Margin="5,0,0,0" VerticalAlignment="Center"/></StackPanel><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="#168F8B"/><Setter TargetName="dot" Property="HorizontalAlignment" Value="Right"/><Setter TargetName="dot" Property="Fill" Value="#DFFFFA"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType="Slider"><Setter Property="MinHeight" Value="20"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider"><Grid Background="Transparent" MinHeight="20"><Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value}" IsDirectionReversed="{TemplateBinding IsDirectionReversed}"><Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#2CBFB7" Height="4" CornerRadius="2"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton><Track.Thumb><Thumb Width="12" Height="12"><Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Fill="#D1E8EB" Stroke="#76BDBD" StrokeThickness="1"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb><Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#344352" Height="4" CornerRadius="2"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton></Track></Grid></ControlTemplate></Setter.Value></Setter></Style>

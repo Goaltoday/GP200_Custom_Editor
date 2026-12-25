@@ -14,6 +14,7 @@ internal sealed class DeviceSession
     internal uint Capabilities;
     internal int MaxChunk = 128;
     internal bool UniversalObserved;
+    internal bool EightScenes;
     internal bool ChainFxObserved {get;private set;}
     internal async Task ObserveActive(PresetDocument active)
     {
@@ -41,7 +42,7 @@ internal sealed class DeviceSession
     }
     internal void Reset()
     {
-        Connected=false;ChainFxObserved=false;Format=0;Capabilities = 0; MaxChunk = 128;
+        Connected=false;EightScenes=false;ChainFxObserved=false;Format=0;Capabilities = 0; MaxChunk = 128;
         if (configuredCatalog.IsValueCreated && Catalog.IsMx42)
         { Catalog.InvalidateMx42DeviceNames(); Catalog.ClearDeviceCabMap(); Catalog.ResetParameterLayouts(); }
     }
