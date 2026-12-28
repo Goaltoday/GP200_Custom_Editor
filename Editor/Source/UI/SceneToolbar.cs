@@ -4,10 +4,19 @@ using System.Windows.Input;
 using System.Windows.Media;
 namespace Gp200.Replica;
 
-internal sealed class SceneToolbar:StackPanel
+internal sealed partial class SceneToolbar:StackPanel
 {
     internal readonly CheckBox Toggle=new(){Content="Enable Scenes",Tag="scene-toggle",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,12,0)};
     internal readonly StackPanel Choices=new(){Orientation=Orientation.Horizontal};
+    readonly object?[] hints=new object?[8];
+    internal void Names(SceneLabels? names)
+    {
+        labels=names?.Slot==Slot?names:null;
+        RefreshName();
+        for(int i=0;i<8;i++)
+            Buttons[i].ToolTip=names!=null&&names.Slot==Slot&&names.Ids[i]!=0
+                ? $"{SceneLabels.Words[names.Ids[i]]}\n{hints[i]}" : hints[i];
+    }
     internal readonly Button[] Buttons=new Button[8];
     internal Func<int,Task<int>> Execute {get;set;}=_=>throw new InvalidOperationException("Disconnected");
     internal Action<Exception>? Failed;
@@ -19,13 +28,13 @@ internal sealed class SceneToolbar:StackPanel
     internal SceneToolbar()
     {
         Orientation=Orientation.Horizontal;HorizontalAlignment=HorizontalAlignment.Center;VerticalAlignment=VerticalAlignment.Center;
-        Children.Add(Toggle);Children.Add(Choices);
+        Children.Add(Toggle);Children.Add(Choices);BuildNameRow();
         Toggle.Click+=async(_,_)=>await Run(Status==4?2:1);
         Toggle.ToolTip=L("Enable/disable Scenes. The switch follows the confirmed GP-200 state.","Activa o desactiva Escenas. El interruptor refleja el estado confirmado de la GP-200.");
         for(int i=0;i<8;i++)
         {
             int scene=i;var button=new Button{Content=((char)('A'+i)).ToString(),Tag=$"scene-{i}",MinWidth=25,Padding=new Thickness(5,7,5,7),Margin=new Thickness(1,0,1,0)};Buttons[i]=button;
-            button.ToolTip=L("Click to recall. Click the active Scene again to return to BASE on supported firmware. Right-click to capture. Save to retain Scenes.","Pulsa para recuperar. Pulsa de nuevo la escena activa para volver a BASE en firmware compatible. Clic derecho para capturar. Guarda para conservar las escenas.");
+            hints[i]=button.ToolTip=L("Click to recall. Click the active Scene again to return to BASE on supported firmware. Right-click to capture. Save to retain Scenes.","Pulsa para recuperar. Pulsa de nuevo la escena activa para volver a BASE en firmware compatible. Clic derecho para capturar. Guarda para conservar las escenas.");
             button.Click+=async(_,_)=>await Run(scene<4?3+scene:7+scene);
             bool captureGesture=false;
             button.PreviewMouseRightButtonDown+=(_,e)=>{captureGesture=true;button.CaptureMouse();e.Handled=true;};
@@ -38,7 +47,7 @@ internal sealed class SceneToolbar:StackPanel
     internal void Session(bool custom,bool ready,int? slot)
     {
         Visibility=custom?Visibility.Visible:Visibility.Collapsed;
-        if(!ready||Slot!=slot)Status=null;
+        if(!ready||Slot!=slot){Status=null;if(labels!=null)Names(null);}
         Slot=slot;connected=ready;Refresh();
     }
     internal void Confirm(int? status){if(status is <0 or >9)throw new ArgumentOutOfRangeException();Status=status;Refresh();}
@@ -60,6 +69,7 @@ internal sealed class SceneToolbar:StackPanel
         Toggle.IsChecked=enabled;Toggle.IsEnabled=connected&&Status.HasValue&&!busy&&!paused;
         Toggle.Foreground=enabled?onForeground:Brushes.LightGray;
         Choices.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
+        RefreshName();
         for(int i=0;i<8;i++)
         {
             Buttons[i].Visibility=i<4||Mx42SceneUsb.Universal?Visibility.Visible:Visibility.Collapsed;
@@ -90,7 +100,7 @@ public sealed partial class EditorWindow
         try
         {
             lastSceneCommand=DateTime.UtcNow;
-            int actual;
+            int actual;SceneLabels? names=null;
             if(catalog.IsMx42)
             {
                 await DeviceMidi.OperationGate.WaitAsync();
@@ -100,12 +110,18 @@ public sealed partial class EditorWindow
                     // for the non-mutating status query, never for recall/capture/STORE.
                     var fresh=DateTime.UtcNow-lastPolledSnapshotUtc<TimeSpan.FromMilliseconds(100)&&session.Baseline.Index==slot.Value;
                     actual=await SceneMailbox.Command(slot.Value,session.Baseline.GetEffect(10).Code,0,null,true,fresh?session.Baseline:null);
+                    if(SceneLabels.Supported)
+                    {
+                        try{names=await SceneLabels.Read();}
+                        catch(IOException){}
+                        catch(TimeoutException){}
+                    }
                 }
                 finally{DeviceMidi.OperationGate.Release();}
             }
             else actual=await SceneMailbox.Command(slot.Value,session.Baseline.GetEffect(10).Code,0,null);
             if(live!=session||liveEntry?.DeviceSlot!=slot||liveBusy||livePump)return;
-            sceneToolbar.Confirm(actual);
+            sceneToolbar.Names(names);sceneToolbar.Confirm(actual);
             if(previous.HasValue&&previous!=actual&&actual!=4)
             {
                 var snapshot=await session.ReadCurrentAsync();

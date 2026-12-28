@@ -20,6 +20,7 @@ public sealed class BankService
     internal BankService(DeviceSession session) { this.session=session; }
     ushort format {get=>session.Format;set=>session.Format=value;}
     SemaphoreSlim operations=>DeviceMidi.OperationGate;
+    internal bool SceneBackupUnavailable {get;private set;}
     public string? LastBackupDirectory {get;private set;}
     public static string Position(int slot){CheckSlot(slot);return $"{slot/4+1:00}-{(char)('A'+slot%4)}";}
     internal static int AdjacentSlot(int slot,int delta){CheckSlot(slot);if(delta is not (-1 or 1))throw new ArgumentOutOfRangeException(nameof(delta));return Math.Clamp(slot+delta,0,255);}
@@ -96,7 +97,7 @@ public sealed class BankService
         if(before.Index==slot&&!reload)
         {
             if(session.Catalog.IsMx42&&Mx42Integration.Supports(Mx42Capability.SceneSnapshot))
-            {await Mx42Integration.WaitForIdle();return await ConfirmSelection(slot);}
+            {await Mx42Integration.WaitForIdle(navigation:preserveUnsaved);return await ConfirmSelection(slot);}
             return before;
         }
         if(preserveUnsaved)
@@ -105,7 +106,7 @@ public sealed class BankService
             if(!Equivalent(before,stored))BackupSelection(before,stored);Mark("backup");
         }
         await Send([Selection(slot)]);Mark("send");
-        if(session.Catalog.IsMx42&&Mx42Integration.Supports(Mx42Capability.SceneSnapshot))await Mx42Integration.WaitForIdle();
+        if(session.Catalog.IsMx42&&Mx42Integration.Supports(Mx42Capability.SceneSnapshot))await Mx42Integration.WaitForIdle(navigation:preserveUnsaved);
         else await Task.Delay(80);
         Mark("settle");var actual=await ConfirmSelection(slot);Mark("readAfter");return actual;
     }
@@ -146,6 +147,7 @@ public sealed class BankService
     internal async Task<PresetDocument> SaveActiveAsync(int slot,int? expectedSource,(uint Original,uint Desired)? loop)
     {
         using var operationContext=session.Enter();
+        SceneBackupUnavailable=false;
         if(loop is {} draft && expectedSource is int source){
             CheckSlot(slot);
             var tx=new Mx42PresetTransactions("save-loop",session);LastBackupDirectory=tx.DirectoryPath;
@@ -156,9 +158,14 @@ public sealed class BankService
         if(CatalogRuntime.Current.IsMx42)
         {
             CheckSlot(slot);await operations.WaitAsync();
-            try{var active=await ActiveAsync();if(active.Index==slot)return await SaveInPlaceCore(active);}
+            try
+            {
+                var active=await ActiveAsync();
+                if(expectedSource.HasValue&&active.Index!=expectedSource.Value)
+                    throw new IOException("Active preset changed before STORE; no write sent.");
+                return await StoreActive(active,slot);
+            }
             finally{operations.Release();}
-            var scenes=new Mx42PresetTransactions("save-as");LastBackupDirectory=scenes.DirectoryPath;await scenes.SaveAsync(slot);return await ReadAsync(slot);
         }
         CheckSlot(slot);await operations.WaitAsync();try
         {
@@ -169,27 +176,53 @@ public sealed class BankService
             return await WaitSaved(slot,expected);
         }finally{operations.Release();}
     }
-    // Native STORE keeps the current Scene RAM and commits it through the
-    // firmware's own persistence hook. Rebuilding/selecting the destination is
-    // necessary for replacement/save-as, never for saving the active position.
-    internal async Task<PresetDocument> SaveInPlaceCore(PresetDocument active)
+    // STORE always takes its source from the current edit buffer. Never select
+    // the destination or replay a Scene bundle while saving live edits.
+    async Task<PresetDocument> StoreActive(PresetDocument active,int slot)
     {
         Mx42NamLimit.Validate(active);
-        var current=await BackupAsync("save-in-place",[active.Index]);
-        File.WriteAllText(Path.Combine(LastBackupDirectory!,"scope.txt"),"Native STORE of active preset and firmware-managed Scenes. PRST backup does not contain the previous persisted SC10; export .gpscene separately for a complete historical Scene backup.");
-        // BackupAsync just read and archived this exact active snapshot under OperationGate.
-        // Reuse it for preflight instead of requesting the same full snapshot twice.
-        if(current.Index!=active.Index||!PresetComparison.EquivalentFunctional(active,current,CatalogRuntime.Current))throw new IOException("Active preset changed before STORE; no write sent.");
-        if(Mx42Integration.Supports(Mx42Capability.SceneSnapshot))
+        var command=Commit(slot,active.Name);
+        bool inPlace=slot==active.Index;
+        var expected=inPlace?active:PresetDocument.FromSnapshot(Replacement(slot,active).Where(r=>r.Type!=1).ToArray(),format);
+        var current=await BackupAsync(inPlace?"save-in-place":"save-as",inPlace?[slot]:[active.Index,slot]);
+        string directory=LastBackupDirectory!;
+        File.WriteAllText(Path.Combine(directory,"scope.txt"),
+            "Native STORE. PRST files exclude persisted Scenes. Only the active Scene bank can be read over USB. ");
+        if(current.Index!=active.Index||!Equivalent(active,current))throw new IOException("Active preset changed before STORE; no write sent.");
+        bool snapshot=Mx42Integration.Supports(Mx42Capability.SceneSnapshot);
+        Mx42SceneSnapshot? before=null;
+        if(snapshot)
         {
-            var scenes=await Mx42SceneUsb.Read();
-            if(scenes.Slot!=active.Index)throw new IOException("Active preset changed before STORE; no write sent.");
-            File.WriteAllBytes(Path.Combine(LastBackupDirectory!,"scenes-before.bin"),scenes.ToBytes());
+            before=await Mx42SceneUsb.ReadAvailable();
+            if(before!=null)
+            {
+                if(before.Slot!=active.Index)throw new IOException("Scene source changed before STORE; no write sent.");
+                File.WriteAllBytes(Path.Combine(directory,"scenes-before.bin"),before.ToBytes());
+            }
+            else
+            {
+                SceneBackupUnavailable=true;
+                File.AppendAllText(Path.Combine(directory,"scope.txt"),"Active Scene snapshot unavailable. Only the firmware can decide whether recovery is safe.");
+            }
         }
-        using var activeOperation=Mx42Policy.ActiveOperation(active.Index);
-        await Send([Commit(active.Index,active.Name)]);
-        var saved=await WaitSaved(active.Index,active);
-        if(!PresetComparison.EquivalentFunctional(active,await ActiveAsync(),CatalogRuntime.Current))throw new IOException("Active state changed during STORE; inspect the device.");
+        if(!Equivalent(active,await ActiveAsync()))throw new IOException("Active preset changed before STORE; no write sent.");
+        // The wire guard scopes the sole STORE record to its destination.
+        using(var operation=Mx42Policy.ActiveOperation(slot))await Send([command]);
+        var saved=await WaitSaved(slot,expected);
+        var live=await ActiveAsync();
+        if(!Equivalent(live,live.Index==slot?expected:active))
+            throw new IOException("Active state changed during STORE. Backup: "+directory);
+        if(snapshot)
+        {
+            var after=await Mx42SceneUsb.Read();
+            File.WriteAllBytes(Path.Combine(directory,"scenes-after.bin"),after.ToBytes());
+            // STORE makes the pre-write LIVE sound the destination's BASE.
+            // If Save As leaves the source selected, its BASE must stay unchanged.
+            var expectedBank=live.Index==slot&&before is {HasScenes:true}?before.WithBaseFromLive():before;
+            if(after.Slot!=live.Index||(expectedBank==null?after.HasScenes:
+                expectedBank.HasScenes!=after.HasScenes||expectedBank.HasScenes&&!expectedBank.SamePersistentBank(after)))
+                throw new IOException("Scene readback differs after STORE. Backup: "+directory);
+        }
         return saved;
     }
     public async Task<PresetDocument> ClearAsync(int slot)

@@ -7,7 +7,7 @@ internal static class SceneFootswitchProtocol
     internal static uint Crc(ReadOnlySpan<byte> bytes)=>Crc32.Compute(bytes);
     internal static WireRecord Request(uint nonce,int op=0,int slot=0,int action=0,uint revision=0,bool wide=false)
     {
-        if(nonce==0||op is <0 or >1||slot<0||slot>=(wide?22:16)||action<0||!(action<=30||action==31&&slot<16||wide&&(action is >=35 and <=50 or 63))||op==0&&(slot!=0||action!=0||revision!=0))throw new ArgumentOutOfRangeException();
+        if(nonce==0||op is <0 or >1||slot<0||slot>=(wide?22:16)||action<0||!(action<=30||action==31&&slot<16||wide&&action is >=35 and <=50)||op==0&&(slot!=0||action!=0||revision!=0))throw new ArgumentOutOfRangeException();
         byte[] b=new byte[32];BinaryPrimitives.WriteUInt16LittleEndian(b,0x5346);BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(2),(ushort)op);
         BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(4),wide?0x32554653u:0x31554653u);BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(8),nonce);b[12]=(byte)(wide?2:1);b[13]=(byte)slot;b[14]=(byte)action;BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(16),revision);return new(0x1009,b);
     }

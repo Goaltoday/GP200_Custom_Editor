@@ -28,6 +28,9 @@ public sealed partial class EditorWindow
         Grid.SetColumn(tools,2);header.Children.Add(tools);header.Children.Add(brand);
         sceneToolbar.Toggle.Style=(Style)FindResource("ChainToggle");sceneToolbar.Toggle.FontSize=12;
         sceneToolbar.Execute=ExecuteToolbarScene;sceneToolbar.Failed=e=>{status.Text=e.Message;UiDialogs.Show(this,e.Message,"Scenes");};
+        sceneToolbar.Rename=RenameActiveScene;
+        var nameRow=sceneToolbar.NameRow;
+        Grid.SetRow(nameRow,1);Grid.SetColumnSpan(nameRow,3);header.Children.Add(nameRow);
         SetupChainControls();var featureSwitches=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(24,0,8,0)};featureSwitches.Children.Add(sceneToolbar);featureSwitches.Children.Add(enableChain);Grid.SetColumn(featureSwitches,1);header.Children.Add(featureSwitches);sceneToolbar.Session(catalog.IsMx42,false,null);
         header.RowDefinitions.Add(new(){Height=GridLength.Auto});
         header.RowDefinitions.Add(new(){Height=GridLength.Auto});
@@ -38,6 +41,8 @@ public sealed partial class EditorWindow
             foreach(Button action in tools.Children)
                 if(action.Padding.Left!=padding)action.Padding=new Thickness(padding,9,padding,9);
             bool narrow=header.ActualWidth<brand.DesiredSize.Width+tools.DesiredSize.Width+Math.Max(420,featureSwitches.DesiredSize.Width+16);
+            double space=header.ActualWidth-(narrow?tools.DesiredSize.Width+12:0);
+            nameRow.Margin=new Thickness(Math.Clamp(brand.ActualWidth+28,0,Math.Max(0,space-nameRow.Width)),8,0,0);
             Grid.SetRow(tools,narrow?1:0);
             Grid.SetColumn(tools,narrow?0:2);
             Grid.SetColumnSpan(tools,narrow?3:1);

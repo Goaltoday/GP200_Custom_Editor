@@ -192,13 +192,33 @@ internal static class Mx42SceneUsb
         BinaryPrimitives.ReadUInt32LittleEndian(r.Payload.AsSpan(4))==SceneLayout.WideSize&&
         BinaryPrimitives.ReadUInt32LittleEndian(r.Payload.AsSpan(8))==SceneLayout.Sc10Capacity&&
         BinaryPrimitives.ReadUInt32LittleEndian(r.Payload.AsSpan(16))==8;
-    internal static async Task<Mx42SceneSnapshot> Read(bool requireWide=false)
+    internal static async Task<Mx42SceneSnapshot> Read(bool requireWide=false)=>
+        await ReadCore(requireWide,false)??throw new IOException("Missing Scene snapshot.");
+
+    // A legacy refusal followed by an unavailable wide bank is ambiguous.
+    // Retry only discovery. Transport errors and incomplete snapshots always fail.
+    internal static async Task<Mx42SceneSnapshot?> ReadAvailable()
+    {
+        var result=await ReadCore(false,true);
+        if(result!=null)return result;
+        await Task.Delay(100);
+        return await ReadCore(false,true);
+    }
+    internal static bool Unavailable(Mx42Reply legacy,Mx42Reply wide)=>
+        legacy is {Status:8,Revision:0,Arg0:0,Arg1:0,Payload.Length:0}&&
+        wide is {Status:1,Revision:0,Arg0:0,Arg1:0,Payload.Length:0};
+    static async Task<Mx42SceneSnapshot?> ReadCore(bool requireWide,bool optional)
     {
         if(!Mx42Integration.Supports(Mx42Capability.SceneSnapshot))throw new NotSupportedException("Firmware does not expose the complete Scene snapshot service.");
         byte service=requireWide?(byte)7:(byte)2;
         if(requireWide&&!Universal)throw new NotSupportedException("Eight Scenes not negotiated.");
         var begin=await Mx42Integration.Request(service,0);
-        if(service==2&&begin.Status==8&&Universal){service=7;begin=await Mx42Integration.Request(7,0);}
+        if(service==2&&begin.Status==8&&Universal)
+        {
+            var legacy=begin;
+            service=7;begin=await Mx42Integration.Request(7,0);
+            if(optional&&Unavailable(legacy,begin))return null;
+        }
         int size=service==7?SceneLayout.WideSize:SceneLayout.Size;
         Check(begin);if(begin.Arg0!=size||begin.Arg1==0)throw new InvalidDataException("Unexpected Scene snapshot session.");
         var bytes=new byte[size];uint token=begin.Arg1;

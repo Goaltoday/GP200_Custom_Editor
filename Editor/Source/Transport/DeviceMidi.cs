@@ -42,7 +42,7 @@ public static class DeviceMidi
         if(!valid)throw new InvalidDataException(UiText.T($"Tipo de escritura no admitido: {r.Type:X4}/{r.Value.Length}."));
         if(r.Type==0x1008&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value) is 37 or 38)throw new InvalidOperationException(UiText.T("Operación de sistema excluida."));
         if(r.Type==0x1008&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value)==39&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value.AsSpan(2))>2)throw new InvalidOperationException(UiText.T("Plantilla fuera de rango."));
-        if(r.Type==0x1008&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value)==40&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value.AsSpan(2))>2)throw new InvalidOperationException(UiText.T("Modo de pantalla fuera de rango."));
+        if(r.Type==0x1008&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value)==40&&BinaryPrimitives.ReadUInt16LittleEndian(r.Value.AsSpan(2))>DeviceSettings.Globals.Single(g=>g.Selector==40).Maximum)throw new InvalidOperationException(UiText.T("Modo de pantalla fuera de rango."));
     }
     public static Task<DeviceResponse> SendSettingsAsync(WireRecord record)
     {

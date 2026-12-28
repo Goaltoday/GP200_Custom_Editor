@@ -32,7 +32,7 @@ public sealed class DeviceSettings
     public int Drum(int selector)=>BinaryPrimitives.ReadUInt16LittleEndian(Get(0x1002).AsSpan(selector switch{0=>0,1=>4,2=>2,_=>throw new ArgumentOutOfRangeException(nameof(selector))}));
     public bool DrumPlaying=>BinaryPrimitives.ReadUInt16LittleEndian(Get(0x1000))!=0;
     public static readonly string[] Actions=["None","CTRL 1","CTRL 2","CTRL 3","CTRL 4","Looper","Drum","Tuner","TAP","Bank +","Bank −","Patch +","Patch −","Patch A","Patch B","Patch C","Patch D","Bank","Drum Patch +","Drum Patch −","EXP1 A/B","MIDI","Bypass","CTRL 5","CTRL 6","CTRL 7","CTRL 8"];
-    public static readonly GlobalSettingDefinition[] Globals=[
+    static readonly GlobalSettingDefinition[] StandardGlobals=[
         new(1,6,"Input Level (dB)",-20,20),new(2,8,"Input Mode",0,2,["A.GT","E.GT","Line"]),
         new(3,10,"No CAB L",0,1,["OFF","ON"]),new(4,12,"No CAB R",0,1,["OFF","ON"]),
         new(5,14,"USB Rec Level (dB)",-20,20),new(6,16,"USB Rec Mode L",0,1,["Dry","Wet"]),new(7,18,"USB Rec Mode R",0,1,["Dry","Wet"]),
@@ -47,6 +47,9 @@ public sealed class DeviceSettings
         new(31,60,"EXT FS1 Tap",0,26,Actions),new(33,64,"EXT FS2 Tap",0,26,Actions),new(35,68,"FS Mode",0,1,["Wait","Initial"]),new(36,70,"Auto CAB Match",0,1,["OFF","ON"]),
         new(40,57,"Device Display",0,2,["Footswitch","Patch","Signal Chain"])
     ];
+    static readonly GlobalSettingDefinition[] PlayViewGlobals=StandardGlobals.Select(g=>g.Selector==40
+        ? g with {Maximum=3,Choices=[..g.Choices!,"Play View"]} : g).ToArray();
+    public static GlobalSettingDefinition[] Globals=>DeviceSession.Current.SupportsPlayView?PlayViewGlobals:StandardGlobals;
     public static readonly string[] DrumPatterns=["Classic Rock 1","Classic Rock 2","Classic Rock 3","Classic Rock 4","Classic Rock 5","Classic Rock 6","Hard Rock 1","Hard Rock 2","Hard Rock 3","Post Rock 1","Post Rock 2","Post Rock 3","Garage Rock","Prog Rock","Surf Rock","Punk 1","Punk 2","Punk 3","Punk 4","Post Punk 1","Post Punk 2","Heavy Metal 1","Heavy Metal 2","Nu-Metal 1","Nu-Metal 2","Hardcore","EMO","Grunge","New Wave","Rock5/4","Funk 1","Funk 2","Funk 3","Funk 4","Jazz Funk 1","Jazz Funk 2","Jazz Funk 3","Blues 1","Blues 2","Blues 3","Blues 4","Swing","Shuffle","Shuffle 3/4","Bluegrass","Country","Country Folk","Pop 1","Pop 2","Pop 3","Hip Hop 1","Hip Hop 2","Hip Hop 3","Hip Hop Rock","Pub","Jazz 1","Jazz 2","Jazz 3","Jazz 4","Bossanova 1","Bossanova 2","Fusion","Electro1","Electro2","Techno","TripHop","Electronic Pop","Break Beat","Drum&Bass","Latin 1","Latin 2","Latin 3","Latin Pop 1","Latin Pop 2","Samba","Tango","Beguine","Ska","Polka","Waltz","Reggae 1","Reggae 2","Mazuke","Musette","March 1","March 2","March 3","New Age 1","New Age 2","World","1/4","2/4","3/4","4/4","5/4","6/4","7/4","6/8","7/8","9/8"];
     public static readonly EqSettingDefinition[] Equalizer=BuildEq();
     static EqSettingDefinition[] BuildEq()

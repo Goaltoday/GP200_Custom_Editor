@@ -185,7 +185,7 @@ public sealed partial class Catalog
         {
             uint code=active.GetEffect(slot).Code;
             if((EqModels==0&&UniversalEq(code,6))||(EqModels!=7&&IsPeqCode(code))){
-                ObserveLayouts(active,await Mx42SceneUsb.Read());
+                if(await Mx42SceneUsb.ReadAvailable() is {} available)ObserveLayouts(active,available);
                 return;
             }
             var id=Identity(slot,code);
@@ -193,7 +193,7 @@ public sealed partial class Catalog
             bool unknownNam=id.EffectiveFamily==11&&!namEq.HasValue;
             if(unknownNam||NeedsInputDiscovery(slot,code))
             {
-                ObserveLayouts(active,await Mx42SceneUsb.Read());
+                if(await Mx42SceneUsb.ReadAvailable() is {} available)ObserveLayouts(active,available);
                 return;
             }
         }

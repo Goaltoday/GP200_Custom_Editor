@@ -17,11 +17,14 @@ public sealed partial class SettingsWindow
     bool HasSceneFootswitchControl=>SceneFootswitch.Supported||sceneFsTable?.Status is 0 or 1;
     async Task ReadSettings()
     {
-        state=await DeviceSettings.ReadAsync();footswitchSceneStatus=null;sceneFsTable=null;sceneFsError=null;
+        state=await DeviceSettings.ReadAsync();
+        if(Mx42SceneUsb.Universal&&state.Global(40)==3)DeviceSession.Current.PlayViewObserved=true;
+        footswitchSceneStatus=null;sceneFsTable=null;sceneFsError=null;
         // Probe the device directly, including with a clean Stock/default local
         // profile. A validated Scene FS reply is the capability; no JSON is required.
         try{if(!CatalogRuntime.Current.IsMx42)throw new NotSupportedException("Scenes require MX42.");sceneFsTable=await SceneFootswitchProtocol.ReadAsync();if(sceneFsTable.Status!=0)sceneFsError="Scene FS configuration is not ready. Read again.";}
         catch(Exception e){sceneFsError=e.Message;}
+        await ReadLedColors();
         if(HasSceneFootswitchControl)
         {
             try{var active=await new BankService().ActiveAsync();footswitchSceneStatus=await SceneMailbox.Command(active.Index,active.GetEffect(10).Code,0,null);}
@@ -32,7 +35,7 @@ public sealed partial class SettingsWindow
     void BuildFootswitchPanel()
     {
         var fs=Tab("Footswitch");var controls=new WrapPanel{Margin=new Thickness(0,0,0,10)};fs.Children.Add(controls);
-        var mode=new StackPanel{Width=190};Choice(mode,"FS Mode",["Wait","Initial"],state!.Global(35),0,v=>DeviceSettings.SetGlobal(35,v),60);controls.Children.Add(mode);
+        var mode=new StackPanel{Width=190};Choice(mode,SceneText("FS Mode","Modo FS"),["Wait","Initial"],state!.Global(35),0,v=>DeviceSettings.SetGlobal(35,v),60);controls.Children.Add(mode);
         controls.Children.Add(new TextBlock{Text=SceneText("Template","Plantilla"),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(10,0,8,0)});
         var labels=new List<string>{"Patch Mode","Stomp Mode","User Mode"};if(HasSceneFootswitchControl)labels.Add("Scenes");
         var template=new ComboBox{Tag="footswitch-template",ItemsSource=labels.Select(UiText.T).ToArray(),SelectedIndex=Math.Min(editingTemplate,labels.Count-1),Width=150};controls.Children.Add(template);
@@ -67,6 +70,7 @@ public sealed partial class SettingsWindow
             };
         }
         var switches=new WrapPanel();fs.Children.Add(switches);
+        AddLedActions(fs);
         bool wide=sceneFsTable?.Actions.Length==22;
         void AddScenePicker(StackPanel card,int index,string label,string tag)
         {
@@ -79,14 +83,25 @@ public sealed partial class SettingsWindow
                 for(int j=0;j<4;j++)options.Add((47+j,$"Scene {(char)('E'+j)}"));
                 options.Add((35,"BASE"));
                 for(int j=0;j<11;j++)options.Add((36+j,$"{j+1:00} "+SceneText("Block","Bloque")));
-                options.Add((63,SceneText("Inherit","Heredar")));
             }
             int value=sceneFsTable?.Status==0?sceneFsTable.Actions[index]:-1;
-            var combo=new ComboBox{Tag=tag,ItemsSource=options.Select(x=>x.text).ToArray(),SelectedIndex=options.FindIndex(x=>x.id==value),IsEnabled=value>=0};
+            var combo=new ComboBox{Tag=tag,IsEnabled=value>=0};
+            foreach(var option in options)combo.Items.Add(option.text);
+            if(wide&&value==63)
+            {
+                // Only display the existing binding. Choosing the same action explicitly is allowed.
+                int id=index<20?state!.Footswitch(2,index):state!.Global(index==20?31:33);
+                var source=index<20?SceneText("User","Usuario"):"EXT";
+                var action=id>=0&&id<DeviceSettings.Actions.Length?UiText.T(DeviceSettings.Actions[id]):"—";
+                combo.Items.Add(new ComboBoxItem{Content=$"{source} · {action}",IsEnabled=false});
+                combo.SelectedIndex=options.Count;
+                combo.ToolTip=SceneText("Current assignment from ","Asignación actual de ")+source+" · "+action;
+            }
+            else combo.SelectedIndex=options.FindIndex(x=>x.id==value);
             combo.SelectionChanged+=async(_,_)=>
             {
                 int choice=combo.SelectedIndex;
-                if(choice<0||sceneFsTable==null||options[choice].id==value)return;
+                if(choice<0||choice>=options.Count||sceneFsTable==null||options[choice].id==value)return;
                 await Work(async()=>{sceneFsTable=await SceneFootswitchProtocol.SetAsync(sceneFsTable,index,options[choice].id);Render();return SceneText("Assignment verified.","Asignación comprobada.");});
             };
             row.Children.Add(combo);card.Children.Add(row);
@@ -119,6 +134,7 @@ public sealed partial class SettingsWindow
                 Choice(card,"TAP",DeviceSettings.Actions,state!.Footswitch(editingTemplate,slot),0,a=>DeviceSettings.SetFootswitch(editingTemplate,slot,a),40);
                 Choice(card,"HOLD",DeviceSettings.Actions,state!.Footswitch(editingTemplate,slot+1),0,a=>DeviceSettings.SetFootswitch(editingTemplate,slot+1,a),40);
             }
+            AddLedPickers(card,i);
             switches.Children.Add(card);
         }
         if(editingTemplate!=3)

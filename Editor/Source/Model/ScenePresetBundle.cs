@@ -22,7 +22,7 @@ public sealed record ScenePresetBundle(string Schema,string FirmwareHash,byte[] 
     {
         using var json=JsonDocument.Parse(text);
         if(!json.RootElement.TryGetProperty("Schema",out var schema)||schema.ValueKind!=JsonValueKind.String)throw new InvalidDataException("Scene file schema is missing or invalid.");
-        if(schema.GetString()=="gp200-mx42-scene-preset/v1")
+        if(schema.GetString() is "gp200-mx42-scene-preset/v1" or "gp200-mx42-scene-preset/v2")
         {
             var raw=json.RootElement.Deserialize<Mx42PresetBundle>()??throw new InvalidDataException("Empty Scene backup.");
             local?.Prepare(raw,false);

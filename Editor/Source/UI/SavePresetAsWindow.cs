@@ -33,8 +33,13 @@ public sealed partial class EditorWindow
         var dialog=new SavePresetAsWindow(source.Document.Index,names){Owner=this};
         if(dialog.ShowDialog()!=true)return;
         int target=dialog.SelectedSlot;
+        string warning=UiText.Language=="es"
+            ?$"¿Guardar «{source.Document.Name}» en {BankService.Position(target)}? Se reemplazará el destino."
+            :$"Save «{source.Document.Name}» to {BankService.Position(target)}? The destination will be replaced.";
+        if(catalog.IsMx42&&source.LoopDraft==null)
+            warning+=UiText.Language=="es"?" La copia PRST no incluye las escenas del destino. Expórtalas antes si quieres conservarlas.":" The PRST backup excludes destination Scenes. Export them first to keep them.";
         if(target!=source.Document.Index&&UiDialogs.Show(this,
-            UiText.Language=="es"?$"¿Guardar «{source.Document.Name}» en {BankService.Position(target)}? Se reemplazará el destino y se conservará una copia previa.":$"Save «{source.Document.Name}» to {BankService.Position(target)}? The destination will be replaced and backed up.",
+            warning,
             dialog.Title,MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
         if(current!=source||liveBusy||livePump||loadingLibrary)return;
         await SaveDevice(target);

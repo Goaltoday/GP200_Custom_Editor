@@ -32,6 +32,7 @@ internal sealed class LocalSceneFile
         var target=CatalogRuntime.Current;
         var doc=Document;
         var source=new Mx42SceneSnapshot(bundle.Snapshot);
+        if(bundle.NameIds!=null&&!SceneLabels.Supported)throw new NotSupportedException("Named Scenes require Scene Names support.");
         if(source.Wide&&!Mx42SceneUsb.Universal)throw new NotSupportedException("This device does not support eight Scenes.");
         var adapted=source;
         for(int m=0;m<11;m++)
@@ -57,7 +58,7 @@ internal sealed class LocalSceneFile
         // Wrap validates the resulting masks, capacity and identities against
         // the connected device. The validated source file is never rewritten.
         return ScenePresetBundle.Wrap(adapted==source?bundle:
-            Mx42PresetBundle.Create(adapted.ApplySceneWords(doc,adapted.LiveWords),adapted));
+            Mx42PresetBundle.Create(adapted.ApplySceneWords(doc,adapted.LiveWords),adapted,bundle.NameIds));
     }
     internal void Export(PresetDocument document,string path)
     {
@@ -71,7 +72,7 @@ internal sealed class LocalSceneFile
                Enumerable.Range(0,11).Any(i=>before.GetEffect(i).Code!=document.GetEffect(i).Code))
                 throw new InvalidOperationException("The block layout changed. Export a PRST or restore the original layout to keep Scenes.");
             var snapshot=new Mx42SceneSnapshot(bundle.Snapshot);
-            var updated=Mx42PresetBundle.Create(document,snapshot.WithLocalEdits(before,document));
+            var updated=Mx42PresetBundle.Create(document,snapshot.WithLocalEdits(before,document),bundle.NameIds);
             updated.Validate();
             bytes=envelope?JsonSerializer.SerializeToUtf8Bytes(ScenePresetBundle.Wrap(updated)):JsonSerializer.SerializeToUtf8Bytes(updated);
         }

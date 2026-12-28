@@ -8,9 +8,13 @@
 - Physical EXP and clock settings can change live values during import. The editor stages the assigned BASE values and patch tempo before STORE and checks readback. Keep the expression pedal still during import. A failed verification can occur after preset replacement. Inspect the destination and retain the backup before retrying.
 - CHAIN+FX has no dedicated MXE1 flag. The editor recognizes a valid loop tag and remembers it for the current live connection. Neither `0x2FFFF` nor BranchPan proves support.
 - Scenes Universal exposes A through H and native Drop Tune after device discovery. Eight-Scene recall uses USB MIDI CC 80. Enable USB Only or Mixed input and a valid channel or Omni. Right-click a Scene to capture, then save the preset to retain it. New slots use BASE when expanding a four-Scene bank.
+- Device Display offers Footswitch, Patch and Signal Chain by default. On Custom with Scenes Universal, Play View appears after Scene Names discovery or when the connected pedal reports Play View. The editor checks support again on every connection.
+- LED colors appear after a successful color query. Close LED Colors on the pedal before applying a change. Each physical switch shares one pair across all presets and modes. Momentary actions may only use ON. Default follows the device palette. Off turns the ring off. A previous automatic OFF can be retained or replaced.
+- Older Scene assignments linked to User or EXT keep following that source until you choose an explicit action. Choosing None disables the action.
+- Custom 0.8.5 supports Default and 31 predefined Scene names. Edits affect the active bank in RAM. Use SAVE to retain them. Importing named .gpscene files requires confirmed Scene Names support.
 - Keep the original .gpscene file. Eight-Scene imports require compatible firmware and a bank that fits the device. Plain .prst files do not contain a Scene bank.
 - Offline Scene files preserve the original Scene bank. Changes to block order, routing topology or algorithms require restoring the original layout or exporting a preset without Scenes.
-- Save in the active position uses native STORE, but the host does not fully verify persistent SC10 by reloading A–D after every in-place save.
+- Save and Save As use the active preset on the pedal. The editor checks preset readback and the available live Scene bank. It does not reload every saved Scene or verify each stored name after every save. Keep a .gpscene backup before replacing another preset.
 - Multi-position writes are not atomic; errors do not imply automatic rollback. Retain the reported backup and inspect the actual device before retrying.
 - Native NAM loading requires recovery protection and a free/unselected destination. One selected NAM block maximum, including bypassed blocks; 32 stored models.
 - Local BIN/manifest NAM inventory was removed. Installed names are read over USB.

@@ -21,10 +21,10 @@ public sealed partial class SettingsWindow:Window
         tabs.Background=Background;tabs.Foreground=Foreground;
         var layout=new DockPanel();DockPanel.SetDock(read,Dock.Top);layout.Children.Add(read);DockPanel.SetDock(status,Dock.Bottom);layout.Children.Add(status);layout.Children.Add(tabs);Content=layout;
         AddProfileAndLanguageTabs();
-        read.Click+=async(_,_)=>await Work(async()=>{await ReadSettings();Render();return UiText.T("Estado leído; los cambios se envían al aplicar cada control.");});
+        read.Click+=async(_,_)=>{if(DiscardLedChanges())await Work(async()=>{await ReadSettings();Render();return UiText.T("Ajustes leídos de GP-200.");});};
         Loaded+=async(_,_)=>await Work(async()=>{await ReadSettings();Render();return UiText.T("Ajustes leídos de GP-200.");});
-        Activated+=async(_,_)=>{if(state!=null&&!busy)await Work(async()=>{await ReadSettings();Render();return UiText.T("Ajustes leídos de GP-200.");});};
-        Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text=UiText.T("Espera a que termine la lectura o verificación en curso.");}};
+        Activated+=async(_,_)=>{if(state!=null&&!busy&&!LedDirty)await Work(async()=>{await ReadSettings();Render();return UiText.T("Ajustes leídos de GP-200.");});};
+        Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text=UiText.T("Espera a que termine la lectura o verificación en curso.");}else if(!DiscardLedChanges())e.Cancel=true;};
     }
     async Task Work(Func<Task<string>> action)
     {

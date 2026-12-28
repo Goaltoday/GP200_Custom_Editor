@@ -7,16 +7,23 @@ namespace Gp200.Replica;
 public sealed record Mx42PresetBundle(string Schema,byte[] BasePreset,byte[] LivePreset,byte[] Snapshot,string Digest)
 {
     static string Hash(params byte[][] parts){using var h=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);foreach(var p in parts)h.AppendData(p);return Convert.ToHexString(h.GetHashAndReset());}
-    internal static Mx42PresetBundle Create(PresetDocument live,Mx42SceneSnapshot snapshot)
-    {var b=snapshot.HasBase?snapshot.ApplySceneWords(live,snapshot.BaseWords):new PresetDocument(live.ToBytes());var x=b.ToBytes();var y=live.ToBytes();var z=snapshot.ToBytes();return new("gp200-mx42-scene-preset/v1",x,y,z,Hash(x,y,z));}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public byte[]? NameIds {get;init;}
+    internal static Mx42PresetBundle Create(PresetDocument live,Mx42SceneSnapshot snapshot,byte[]? ids=null)
+    {var b=snapshot.HasBase?snapshot.ApplySceneWords(live,snapshot.BaseWords):new PresetDocument(live.ToBytes());var x=b.ToBytes();var y=live.ToBytes();var z=snapshot.ToBytes();
+        if(ids!=null)SceneLabels.Validate(ids,snapshot.HasScenes?(snapshot.Wide?8:4):0);
+        if(ids==null||ids.All(v=>v==0))return new("gp200-mx42-scene-preset/v1",x,y,z,Hash(x,y,z));
+        return new("gp200-mx42-scene-preset/v2",x,y,z,Hash(x,y,z,ids)){NameIds=ids.ToArray()};
+    }
     public void Save(string path){Validate();File.WriteAllText(path,JsonSerializer.Serialize(this,new JsonSerializerOptions{WriteIndented=true}));}
     public static Mx42PresetBundle Load(string path)
     {if(new FileInfo(path).Length>128*1024)throw new InvalidDataException("Scene backup exceeds 128 KiB.");var b=JsonSerializer.Deserialize<Mx42PresetBundle>(File.ReadAllText(path))??throw new InvalidDataException("Empty Scene backup.");b.Validate();return b;}
     internal Mx42SceneSnapshot Validate()
     {
-        if(Schema!="gp200-mx42-scene-preset/v1"||BasePreset==null||LivePreset==null||Snapshot==null||Digest!=Hash(BasePreset,LivePreset,Snapshot))throw new InvalidDataException("Invalid MX42 Scene backup digest/schema.");
+        if(Schema!=(NameIds==null?"gp200-mx42-scene-preset/v1":"gp200-mx42-scene-preset/v2")||BasePreset==null||LivePreset==null||Snapshot==null||Digest!=Hash(BasePreset,LivePreset,Snapshot,NameIds??[]))throw new InvalidDataException("Invalid MX42 Scene backup digest/schema.");
         if(!CatalogRuntime.Current.IsMx42)throw new NotSupportedException("An MX42 Scene bundle requires the MX42 profile.");
         var b=new PresetDocument(BasePreset);var live=new PresetDocument(LivePreset);_=BankService.Replacement(b.Index,b);_=BankService.Replacement(live.Index,live);var s=new Mx42SceneSnapshot(Snapshot);
+        if(NameIds!=null)SceneLabels.Validate(NameIds,s.HasScenes?(s.Wide?8:4):0);
         if(s.HasScenes&&!s.HasBase)throw new InvalidDataException("The saved BASE no longer matches the active topology. Save the preset first before copying its Scene bank.");
         var common=s.ApplySceneWords(b,s.LiveWords);
         if(!PresetComparison.EquivalentFunctional(common,live,CatalogRuntime.Current))throw new InvalidDataException("BASE and live preset differ outside Scene-owned state.");
@@ -88,7 +95,7 @@ public sealed class Mx42PresetTransactions
         await Select(slot);var before=await bank.ActiveAsync();var snapshot=await Mx42SceneUsb.Read();var after=await bank.ActiveAsync();
         if(before.Index!=snapshot.Slot||!Same(before,after)||!Mx42PresetBundle.SameWords(before,after))throw new IOException("Preset changed during Scene backup. No write sent.");
         CatalogRuntime.Current.ObserveCabSceneKeys(before,snapshot,after);
-        var bundle=Mx42PresetBundle.Create(before,snapshot);bundle.Validate();return bundle;
+        var bundle=Mx42PresetBundle.Create(before,snapshot,(await SceneLabels.ForBank(snapshot))?.Ids);bundle.Validate();return bundle;
     }
     async Task<Mx42PresetBundle> Backup(int slot)
     {var b=await Capture(slot);b.Save(Path.Combine(DirectoryPath,$"{++ordinal:0000}-{slot}-before.gpscene"));File.WriteAllBytes(Path.Combine(DirectoryPath,$"{ordinal:0000}-{slot}-stored-before.prst"),(await bank.ReadAsync(slot)).ToBytes());return b;}
@@ -108,7 +115,7 @@ public sealed class Mx42PresetTransactions
         }
         return result;
     }
-    async Task Apply(PresetDocument p,Mx42SceneSnapshot source)
+    async Task Apply(PresetDocument p,Mx42SceneSnapshot source,byte[]? ids)
     {
         var live=await LiveEditing.ConnectCurrentAsync();
         var target=WithRuntimeExp(p,live.Baseline);
@@ -116,7 +123,7 @@ public sealed class Mx42PresetTransactions
         var after=await bank.ActiveAsync();
         if(!Same(WithRuntimeExp(target,after),after))throw new IOException("Live native preset readback differs; no retry sent.");
         var current=await Mx42SceneUsb.Read();
-        await Mx42SceneUsb.ApplyBank(source,target,current);
+        await SceneLabels.Restore(await Mx42SceneUsb.ApplyBank(source,target,current),ids);
     }
     async Task EnsureSceneState()
     {
@@ -139,7 +146,10 @@ public sealed class Mx42PresetTransactions
     }
     async Task Write(int slot,Mx42PresetBundle bundle)
     {
-        RequireWrite();var source=bundle.Validate();if(!source.HasBase)source=source.WithBaseFromLive();var baseDoc=At(new PresetDocument(bundle.BasePreset),slot);var liveDoc=At(new PresetDocument(bundle.LivePreset),slot);
+        RequireWrite();
+        if(bundle.NameIds!=null&&!SceneLabels.Supported||Mx42SceneUsb.Universal&&DeviceSession.Current.NamesSupported==null)
+            throw new NotSupportedException("Scene Names support not confirmed. No replacement sent.");
+        var source=bundle.Validate();if(!source.HasBase)source=source.WithBaseFromLive();var baseDoc=At(new PresetDocument(bundle.BasePreset),slot);var liveDoc=At(new PresetDocument(bundle.LivePreset),slot);
         if(source.Wide&&!Mx42SceneUsb.Universal)throw new NotSupportedException("Eight Scenes require Scenes Universal.");
         await Mx42Integration.ValidatePresetPlan(baseDoc);
         await EnsureSceneState();
@@ -152,6 +162,7 @@ public sealed class Mx42PresetTransactions
         if(!Same(baseDoc,await bank.ReadAsync(slot)))throw new IOException("Native PRST replacement readback differs. Backup: "+DirectoryPath);
         var destination=await Mx42SceneUsb.Read();var baseBank=source.HasBase?source.AtBase():source.WithLive(baseDoc,255);
         var restored=await Mx42SceneUsb.ApplyBank(baseBank,baseDoc,destination);
+        await SceneLabels.Restore(restored,bundle.NameIds);
         // STORE samples LIVE, which can inherit the clock tempo and physical EXP.
         // Stage the patch values only, preserving clock settings and EXP bindings.
         var live=await LiveEditing.ConnectCurrentAsync();
@@ -168,11 +179,12 @@ public sealed class Mx42PresetTransactions
         await VerifyStore(slot,baseDoc);
         // Discard cache and verify actual SC10 decoded from NOR; never validate only RAM.
         await Reload(slot);var persisted=await Mx42SceneUsb.Read();
+        await SceneLabels.Restore(persisted,bundle.NameIds,true);
         if(persisted.Slot!=slot||!baseBank.SamePersistentBank(persisted))
         {File.WriteAllBytes(Path.Combine(DirectoryPath,"persisted-expected.bin"),baseBank.ToBytes());File.WriteAllBytes(Path.Combine(DirectoryPath,"persisted-actual.bin"),persisted.ToBytes());throw new IOException("Persisted SC10/BASE differs after reload. Backup: "+DirectoryPath);}
         if(!Mx42ChainUsb.HasSavedConfig(liveDoc))
         {Mx42ChainUsb.Project(liveDoc,await Mx42ChainUsb.Read());source=source.WithLive(liveDoc,source.Active);}
-        await Apply(liveDoc,source);
+        await Apply(liveDoc,source,bundle.NameIds);
     }
     async Task<T> Transaction<T>(Func<Task<T>> action,bool writing)
     {
@@ -185,7 +197,7 @@ public sealed class Mx42PresetTransactions
             // On failure, preserve evidence and stop; no uncertain rollback/replay.
             T result=await action();
             if(!modified.Contains(slot))
-            {await Select(slot);await EnsureSceneState();await Apply(new PresetDocument(original.LivePreset),original.Validate());}
+            {await Select(slot);await EnsureSceneState();await Apply(new PresetDocument(original.LivePreset),original.Validate(),original.NameIds);}
             else await Select(slot);
             await Send(new WireRecord(0x1008,[(byte)24,0,(byte)originalMode,0]));
             if(new DeviceSettings((await DeviceSession.Current.Read(ReadQuery.State)).Records).Global(24)!=originalMode)throw new IOException("Original footswitch mode was not restored.");
@@ -226,11 +238,11 @@ public sealed class Mx42PresetTransactions
             if(!ChainFx.Available(latest.RoutingWord(1),session.ChainFxObserved))throw new IOException("Unconfirmed CHAIN+FX routing.");
             uint merged=ChainFx.Merge(original,desired,latest.RoutingWord(1),config);
             CatalogRuntime.Current.ObserveCabSceneKeys(active,snapshot,latest);
-            var prior=Mx42PresetBundle.Create(latest,snapshot);
+            var prior=Mx42PresetBundle.Create(latest,snapshot,(await SceneLabels.ForBank(snapshot))?.Ids);
             prior.Validate();prior.Save(Path.Combine(DirectoryPath,"working-before.gpscene"));
             latest.SetRoutingWord(1,merged);
             var source=snapshot.WithLoopRouting(latest.RoutingWord(0),merged);
-            var bundle=Mx42PresetBundle.Create(latest,source);
+            var bundle=Mx42PresetBundle.Create(latest,source,prior.NameIds);
             bundle.Validate();
             int originalMode=new DeviceSettings((await session.Read(ReadQuery.State)).Records).Global(24);
             await Write(slot,bundle);
@@ -248,7 +260,7 @@ public sealed class Mx42PresetTransactions
         }finally{DeviceMidi.OperationGate.Release();}
     }
     public Task RenameAsync(int slot,string name)=>Transaction(async()=>
-    {var b=await Backup(slot);var live=BankService.RenamedCopy(new PresetDocument(b.LivePreset),name);_=BankService.Commit(slot,live.Name);await Write(slot,Mx42PresetBundle.Create(live,b.Validate()));return true;},true);
+    {var b=await Backup(slot);var live=BankService.RenamedCopy(new PresetDocument(b.LivePreset),name);_=BankService.Commit(slot,live.Name);await Write(slot,Mx42PresetBundle.Create(live,b.Validate(),b.NameIds));return true;},true);
     internal Task SaveLoopAsAsync(int source,int destination,uint original,uint desired)=>Transaction(async()=>{
         if((await bank.ActiveAsync()).Index!=source)throw new IOException("Active preset changed.");
         var bundle=await Capture(source);var live=new PresetDocument(bundle.LivePreset);
@@ -257,12 +269,11 @@ public sealed class Mx42PresetTransactions
         uint merged=ChainFx.Merge(original,desired,live.RoutingWord(1),Mx42ChainConfig.Read(live));
         var scenes=bundle.Validate().WithLoopRouting(live.RoutingWord(0),merged);
         live.SetRoutingWord(1,merged);
-        var copy=Mx42PresetBundle.Create(live,scenes);copy.Validate();
+        var copy=Mx42PresetBundle.Create(live,scenes,bundle.NameIds);copy.Validate();
         await Backup(destination);await Write(destination,copy);
         if((await bank.ReadAsync(destination)).RoutingWord(1)!=merged)throw new IOException("Saved loop routing differs.");
         return true;
     },true);
-    public Task SaveAsync(int destination)=>Transaction(async()=>{var b=await Capture((await bank.ActiveAsync()).Index);await Backup(destination);await Write(destination,b);return true;},true);
     public Task CopyAsync(int source,int destination,bool move=false)=>Transaction(async()=>
     {if(source==destination)return true;var a=await Backup(source);await Backup(destination);await Write(destination,a);if(move)await WriteEmpty(source);return true;},true);
     public Task SwapAsync(int first,int second)=>Transaction(async()=>

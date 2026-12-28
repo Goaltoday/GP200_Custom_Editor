@@ -10,7 +10,7 @@
     <Authors>Goaltoday</Authors>
     <Copyright>Copyright (C) 2026 Goaltoday</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
-    <InformationalVersion>Stock-Custom.20261225.ScenesUniversal</InformationalVersion>
+    <Version>0.8.5</Version>
     <RootNamespace>Gp200.Replica</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>
@@ -20,6 +20,8 @@
     <Content Include="../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../COPYRIGHT" Link="COPYRIGHT" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../README.md" Link="README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../docs/LIMITATIONS.md" Link="docs/LIMITATIONS.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Protocol/GP200_Custom_0.8.5_Public_Protocol.zip" Link="Protocol/GP200_Custom_0.8.5_Public_Protocol.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     
     

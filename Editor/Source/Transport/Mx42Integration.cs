@@ -24,6 +24,8 @@ internal static class Mx42Integration
                 {
                     var probe=await Request(7,7);
                     DeviceSession.Current.EightScenes=Mx42SceneUsb.IsUniversal(probe);
+                    DeviceSession.Current.NamesSupported=null;
+                    if(DeviceSession.Current.EightScenes)await SceneLabels.Discover();
                 }
                 catch(Exception e) when(e is IOException or TimeoutException){ /* Legacy devices may ignore discovery. */ }
             }
@@ -57,14 +59,21 @@ internal static class Mx42Integration
         if(BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(MxeLayout.VersionAt))!=MxeLayout.Version||U(b,MxeLayout.Length)>MaxChunk||b.Length!=MxeLayout.Header+U(b,MxeLayout.Length))throw new InvalidDataException("Invalid MXE1 reply size/version.");
         return new(BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(MxeLayout.Status)),U(b,MxeLayout.Revision),U(b,MxeLayout.Arg0),U(b,MxeLayout.Arg1),b[MxeLayout.Header..]);
     }
-    internal static async Task WaitForIdle()
+    internal static async Task WaitForIdle(bool navigation=false)
     {
         if(!Supports(Mx42Capability.SceneSnapshot))return;
         var clock=System.Diagnostics.Stopwatch.StartNew();
         do
         {
             var ready=await Request(2,0);
-            if(ready.Status==8&&Mx42SceneUsb.Universal)ready=await Request(7,0);
+            if(ready.Status==8&&Mx42SceneUsb.Universal)
+            {
+                var legacy=ready;
+                ready=await Request(7,0);
+                // Navigation will verify the selected slot separately. A rejected
+                // Scene bank must not prevent the user from reaching Save.
+                if(navigation&&clock.ElapsedMilliseconds>=150&&Mx42SceneUsb.Unavailable(legacy,ready))return;
+            }
             if(ready.Status==0)return;
             if(ready.Status is not (1 or 3))throw new IOException("MX42 readiness rejected (status "+ready.Status+"). No write was repeated.");
             await Task.Delay(5);

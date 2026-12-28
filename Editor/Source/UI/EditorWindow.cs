@@ -211,7 +211,7 @@ public sealed partial class EditorWindow:Window
         {
             int target=destination??entry.Document.Index;
             if(target==entry.DeviceSlot&&!ConfirmFxReplacement(entry))return;
-            bool nativeStore=catalog.IsMx42&&target==entry.DeviceSlot&&entry.LoopDraft==null;
+            bool nativeStore=catalog.IsMx42&&entry.LoopDraft==null;
             var service=new BankService();var saved=await service.SaveActiveAsync(target,entry.DeviceSlot,entry.LoopDraft);
             if(target==entry.Document.Index)
             {entry.ConfirmSceneStore();entry.Original=saved.ToBytes();entry.EditingBaseline=saved.ToBytes();entry.Document=saved;live?.AcceptSnapshot(saved);}
@@ -225,6 +225,8 @@ public sealed partial class EditorWindow:Window
             string result=nativeStore
                 ?(UiText.Language=="es"?"PRST verificado. Persistencia de Scenes sin verificar hasta recargar. ":"PRST verified. Scene persistence unverified without reload. ")
                 :UiText.T("Guardado y verificado en GP-200. ");
+            if(service.SceneBackupUnavailable)
+                result=UiText.Language=="es"?"PRST verificado. Sin copia de escenas. Banco activo vacío. ":"PRST verified. No Scene backup. Active bank empty. ";
             status.Text=result+BankService.Position(target)+UiText.T(". Copia anterior: ")+service.LastBackupDirectory;
         }
         catch(Exception error){status.Text=error.Message;UiDialogs.Show(this,error.Message,UiText.T("Guardar GP-200"));}
